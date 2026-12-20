@@ -216,6 +216,8 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
     private int displayRotation = Surface.ROTATION_90;
     private volatile float rawPan = 0f, rawTilt = 0f;
     private float panSmooth = 0f, tiltSmooth = 0f;
+    private volatile float rawWalkMotion = 0f;
+    private float walkMotion = 0f, walkPhase = 0f;
     private final float[] rotMat = new float[9];
     private final float[] rotMatRemapped = new float[9];
     private final float[] orient = new float[3];
@@ -698,6 +700,12 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
                     sensorsRegistered = sensorManager.registerListener(this, rv, SensorManager.SENSOR_DELAY_GAME);
                 }
             }
+            // Linear acceleration adds a subtle first-person walking bob without affecting aim.
+            Sensor linear = sensorManager.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION);
+            if (linear != null) {
+                boolean registered = sensorManager.registerListener(this, linear, SensorManager.SENSOR_DELAY_GAME);
+                sensorsRegistered = sensorsRegistered || registered;
+            }
         } catch (Throwable ignored) {
             sensorsRegistered = false;
         }
@@ -712,6 +720,7 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
         sensorsRegistered = false;
         rawPan = 0f;
         rawTilt = 0f;
+        rawWalkMotion = 0f;
     }
 
     @Override
@@ -720,6 +729,10 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
         if (e.sensor.getType() == Sensor.TYPE_GYROSCOPE) {
             rawPan = PARALLAX_SIGN_X * flip * e.values[0];
             rawTilt = PARALLAX_SIGN_Y * flip * e.values[1];
+        } else if (e.sensor.getType() == Sensor.TYPE_LINEAR_ACCELERATION) {
+            float ax = e.values[0], ay = e.values[1], az = e.values[2];
+            float acceleration = (float) Math.sqrt(ax * ax + ay * ay + az * az);
+            rawWalkMotion = clamp((acceleration - 0.45f) / 2.4f, 0f, 1f);
         } else if (e.sensor.getType() == Sensor.TYPE_ROTATION_VECTOR) {
             SensorManager.getRotationMatrixFromVector(rotMat, e.values);
             int ax = SensorManager.AXIS_Y, ay = SensorManager.AXIS_MINUS_X;
@@ -1109,8 +1122,13 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
         float lim = sw * 0.05f;
         parX = clamp(parX, -lim, lim);
         parY = clamp(parY, -lim, lim);
-        swayX = -parX * 0.35f;
-        swayY = -parY * 0.35f + (float) Math.sin(time * 1.7f) * 2f * density;
+        // Smooth movement input so the weapon never jitters when the phone moves.
+        walkMotion += (rawWalkMotion - walkMotion) * clamp(dt * 7f, 0f, 1f);
+        walkPhase += dt * (7.2f + walkMotion * 1.8f);
+        float walkBob = (float) Math.sin(walkPhase) * walkMotion * 2.2f * density;
+        float walkSide = (float) Math.sin(walkPhase * 0.5f) * walkMotion * 1.1f * density;
+        swayX = -parX * 0.35f + walkSide;
+        swayY = -parY * 0.35f + (float) Math.sin(time * 1.7f) * 1.4f * density + walkBob;
 
         float remoteDmg = pendingRemoteDamage;
         if (remoteDmg > 0f) {
