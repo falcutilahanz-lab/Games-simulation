@@ -53,6 +53,10 @@ public final class LanRoomManager {
     public static final int MAX_PLAYERS = 6;
     public static final int MAX_HP = 100;
     public static final int SHOT_DAMAGE = 25;
+    public static final int WIN_LAST_TEAM_STANDING = 0;
+    public static final int WIN_HIGHEST_SCORE = 1;
+    private static final int ROUND_DURATION_SECONDS = 90;
+    private static final long NEXT_ROUND_DELAY_MS = 4500L;
 
     // Color IDs shared with LaserGameView YUV target detector
     public static final int COLOR_NONE = 0;
@@ -93,6 +97,9 @@ public final class LanRoomManager {
         void onDamageTaken(int amount, int newHp);
         void onShotResult(boolean hit, boolean killed, int myScore);
         void onMatchReset();
+        void onRoundStarted(int roundNumber, int bestOfRounds, int winCondition);
+        void onRoundStatus(String message);
+        void onRoundEnded(String message, boolean matchFinished);
         void onTeamColorChanged(int colorId);
         void onDisconnected(String reason);
     }
@@ -129,6 +136,17 @@ public final class LanRoomManager {
     private Thread clientReadThread;
     private Thread discoverThread;
     private final List<PlayerInfo> cachedPlayers = new ArrayList<>();
+
+    // Host-authoritative match / round state.
+    private volatile int bestOfRounds = 3;
+    private volatile int winCondition = WIN_LAST_TEAM_STANDING;
+    private volatile int currentRound = 1;
+    private final int[] teamRoundWins = new int[5];
+    private volatile boolean roundInProgress = false;
+    private volatile boolean matchFinished = false;
+    private int roundSecondsRemaining = ROUND_DURATION_SECONDS;
+    private Runnable roundTimerRunnable;
+    private Runnable nextRoundRunnable;
 
     private final class ClientSession {
         final int id;
@@ -283,24 +301,152 @@ public final class LanRoomManager {
         beaconThread.start();
     }
 
-    public void startMatchAsHost() {
+    public void startMatchAsHost(int bestOf, int condition) {
         if (!active || !isHost) return;
-        resetHostMatchState();
-        broadcastToAll("START");
-        broadcastRoster();
-        main.post(listener::onMatchStarted);
+        if (getPlayerCount() < 2) {
+            postStatus("At least 2 players are needed to start.");
+            return;
+        }
+        bestOfRounds = Math.max(1, Math.min(15, bestOf));
+        if (bestOfRounds % 2 == 0) bestOfRounds++;
+        winCondition = condition == WIN_HIGHEST_SCORE ? WIN_HIGHEST_SCORE : WIN_LAST_TEAM_STANDING;
+        currentRound = 1;
+        for (int i = 0; i < teamRoundWins.length; i++) teamRoundWins[i] = 0;
+        matchFinished = false;
+        if (nextRoundRunnable != null) main.removeCallbacks(nextRoundRunnable);
+        startRoundAsHost();
     }
 
+    /** Host-only restart: replay the current round without clearing match wins. */
     public void resetMatch() {
-        if (!active) return;
-        if (isHost) {
-            resetHostMatchState();
-            broadcastToAll("RESET");
-            broadcastRoster();
-            main.post(listener::onMatchReset);
-        } else {
-            sendClientLine("RESET");
+        if (!active || !isHost || matchFinished) return;
+        if (nextRoundRunnable != null) main.removeCallbacks(nextRoundRunnable);
+        startRoundAsHost();
+    }
+
+    private void startRoundAsHost() {
+        if (!active || !isHost || matchFinished) return;
+        cancelRoundTimer();
+        resetHostMatchState();
+        roundInProgress = true;
+        roundSecondsRemaining = ROUND_DURATION_SECONDS;
+        broadcastToAll("MATCHCFG|" + bestOfRounds + "|" + winCondition + "|" + currentRound + "|" + winsCsv());
+        broadcastToAll("ROUNDSTART|" + currentRound);
+        broadcastRoster();
+        main.post(() -> listener.onRoundStarted(currentRound, bestOfRounds, winCondition));
+        if (winCondition == WIN_HIGHEST_SCORE) startRoundTimer();
+    }
+
+    private void startRoundTimer() {
+        cancelRoundTimer();
+        roundTimerRunnable = new Runnable() {
+            @Override public void run() {
+                if (!active || !isHost || !roundInProgress || winCondition != WIN_HIGHEST_SCORE) return;
+                roundSecondsRemaining--;
+                broadcastToAll("TICK|" + roundSecondsRemaining);
+                main.post(() -> listener.onRoundStatus("ROUND " + currentRound + "/" + bestOfRounds
+                        + " · " + roundSecondsRemaining + "s remaining"));
+                if (roundSecondsRemaining <= 0) {
+                    finishRound(highestScoringTeam());
+                } else {
+                    main.postDelayed(this, 1000L);
+                }
+            }
+        };
+        main.postDelayed(roundTimerRunnable, 1000L);
+    }
+
+    private void cancelRoundTimer() {
+        if (roundTimerRunnable != null) main.removeCallbacks(roundTimerRunnable);
+        roundTimerRunnable = null;
+    }
+
+    private void finishRound(int winnerTeam) {
+        if (!isHost || !roundInProgress || matchFinished) return;
+        roundInProgress = false;
+        cancelRoundTimer();
+        if (isValidTeam(winnerTeam)) teamRoundWins[winnerTeam]++;
+        int winsNeeded = (bestOfRounds / 2) + 1;
+        boolean finalRound = (isValidTeam(winnerTeam) && teamRoundWins[winnerTeam] >= winsNeeded)
+                || currentRound >= bestOfRounds;
+        matchFinished = finalRound;
+        String result = roundResultText(winnerTeam, finalRound);
+        broadcastToAll("ROUNDEND|" + winnerTeam + "|" + currentRound + "|" + winsCsv() + "|" + (finalRound ? 1 : 0));
+        main.post(() -> listener.onRoundEnded(result, finalRound));
+        if (!finalRound) {
+            nextRoundRunnable = () -> {
+                if (active && isHost && !matchFinished) {
+                    currentRound++;
+                    startRoundAsHost();
+                }
+            };
+            main.postDelayed(nextRoundRunnable, NEXT_ROUND_DELAY_MS);
         }
+    }
+
+    private void checkLastTeamStanding() {
+        if (!isHost || !roundInProgress || winCondition != WIN_LAST_TEAM_STANDING) return;
+        boolean[] aliveTeams = new boolean[5];
+        int aliveCount = 0;
+        int lastTeam = 0;
+        synchronized (hostPlayers) {
+            for (PlayerInfo p : hostPlayers) {
+                if (p.hp > 0 && isValidTeam(p.teamId)) {
+                    if (!aliveTeams[p.teamId]) aliveCount++;
+                    aliveTeams[p.teamId] = true;
+                    lastTeam = p.teamId;
+                }
+            }
+        }
+        if (aliveCount <= 1) finishRound(aliveCount == 1 ? lastTeam : 0);
+    }
+
+    private int highestScoringTeam() {
+        int[] scores = new int[5];
+        boolean[] present = new boolean[5];
+        synchronized (hostPlayers) {
+            for (PlayerInfo p : hostPlayers) {
+                if (isValidTeam(p.teamId)) {
+                    present[p.teamId] = true;
+                    scores[p.teamId] += p.score;
+                }
+            }
+        }
+        int winner = 0, best = -1;
+        boolean tie = false;
+        for (int team = 1; team < present.length; team++) {
+            if (!present[team]) continue;
+            if (scores[team] > best) { best = scores[team]; winner = team; tie = false; }
+            else if (scores[team] == best) tie = true;
+        }
+        return tie ? 0 : winner;
+    }
+
+    private String winsCsv() {
+        return teamRoundWins[1] + "," + teamRoundWins[2] + "," + teamRoundWins[3] + "," + teamRoundWins[4];
+    }
+
+    private void applyWinsCsv(String csv) {
+        String[] values = csv.split(",");
+        for (int i = 1; i <= 4; i++) teamRoundWins[i] = values.length >= i ? parseIntSafe(values[i - 1], 0) : 0;
+    }
+
+    private String roundResultText(int winnerTeam, boolean finalMatch) {
+        StringBuilder out = new StringBuilder(finalMatch ? "MATCH COMPLETE" : "ROUND " + currentRound + " COMPLETE");
+        out.append(" · ");
+        out.append(isValidTeam(winnerTeam) ? colorName(winnerTeam) + " TEAM WINS" : "DRAW");
+        out.append("\nSeries: ");
+        boolean first = true;
+        for (int team = 1; team <= 4; team++) {
+            if (teamRoundWins[team] > 0) {
+                if (!first) out.append("  ");
+                out.append(colorName(team)).append(" ").append(teamRoundWins[team]);
+                first = false;
+            }
+        }
+        if (first) out.append("No round wins yet");
+        if (!finalMatch) out.append("\nNext round starts shortly...");
+        return out.toString();
     }
 
     private void resetHostMatchState() {
@@ -357,7 +503,8 @@ public final class LanRoomManager {
                 }
                 pid = nextId++;
                 colorId = pickNextColor();
-                hostPlayers.add(new PlayerInfo(pid, pname, colorId, MAX_HP, 0));
+                int teamId = pickNextTeam();
+                hostPlayers.add(new PlayerInfo(pid, pname, colorId, teamId, MAX_HP, 0));
             }
             session = new ClientSession(pid, sock, out);
             sessions.add(session);
@@ -370,9 +517,7 @@ public final class LanRoomManager {
                 if (line.startsWith("SHOT|")) {
                     int targetColor = parseIntSafe(line.substring(5), COLOR_NONE);
                     processShotOnHost(pid, targetColor);
-                } else if (line.equals("RESET")) {
-                    resetMatch();
-                }
+                } // Match controls are host-only; clients cannot reset or change round state.
             }
         } catch (IOException ignored) {
         } finally {
@@ -386,6 +531,7 @@ public final class LanRoomManager {
                 }
                 broadcastToAll("LEFT|" + session.id);
                 broadcastRoster();
+                checkLastTeamStanding();
             } else {
                 try { sock.close(); } catch (IOException ignored) {}
             }
@@ -421,6 +567,15 @@ public final class LanRoomManager {
                 beaconSocket = null;
             }
         }
+    }
+
+    private int pickNextTeam() {
+        int[] counts = new int[5];
+        for (PlayerInfo p : hostPlayers) if (isValidTeam(p.teamId)) counts[p.teamId]++;
+        int[] order = { COLOR_CYAN, COLOR_RED, COLOR_GREEN, COLOR_YELLOW };
+        int selected = order[0];
+        for (int team : order) if (counts[team] < counts[selected]) selected = team;
+        return selected;
     }
 
     private int pickNextColor() {
@@ -475,6 +630,7 @@ public final class LanRoomManager {
             }
         }
         broadcastRoster();
+        if (killed) checkLastTeamStanding();
     }
 
     private void broadcastRoster() {
@@ -615,6 +771,33 @@ public final class LanRoomManager {
                 teamColorId = selected;
                 main.post(() -> listener.onTeamColorChanged(selected));
             }
+        } else if (line.startsWith("MATCHCFG|")) {
+            String[] p = line.split("\\|");
+            if (p.length >= 5) {
+                bestOfRounds = Math.max(1, parseIntSafe(p[1], 3));
+                winCondition = parseIntSafe(p[2], WIN_LAST_TEAM_STANDING);
+                currentRound = Math.max(1, parseIntSafe(p[3], 1));
+                applyWinsCsv(p[4]);
+            }
+        } else if (line.startsWith("ROUNDSTART|")) {
+            currentRound = parseIntSafe(line.substring(11), 1);
+            roundInProgress = true;
+            main.post(() -> listener.onRoundStarted(currentRound, bestOfRounds, winCondition));
+        } else if (line.startsWith("TICK|")) {
+            int seconds = parseIntSafe(line.substring(5), 0);
+            main.post(() -> listener.onRoundStatus("ROUND " + currentRound + "/" + bestOfRounds
+                    + " · " + seconds + "s remaining"));
+        } else if (line.startsWith("ROUNDEND|")) {
+            String[] p = line.split("\\|");
+            if (p.length >= 5) {
+                int winner = parseIntSafe(p[1], 0);
+                currentRound = parseIntSafe(p[2], currentRound);
+                applyWinsCsv(p[3]);
+                boolean finished = "1".equals(p[4]);
+                roundInProgress = false;
+                String result = roundResultText(winner, finished);
+                main.post(() -> listener.onRoundEnded(result, finished));
+            }
         } else if (line.startsWith("ROSTER|")) {
             parseRoster(line.substring(7));
             postLobby();
@@ -703,6 +886,11 @@ public final class LanRoomManager {
     //  Cleanup & helpers
     // =====================================================================================
     public void close() {
+        cancelRoundTimer();
+        if (nextRoundRunnable != null) main.removeCallbacks(nextRoundRunnable);
+        nextRoundRunnable = null;
+        roundInProgress = false;
+        matchFinished = false;
         active = false;
         isHost = false;
         roomCode = "";
