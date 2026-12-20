@@ -372,9 +372,7 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
 
     private void showTeamAssignmentDialog() {
         if (roomManager == null || !roomManager.isHost() || !roomManager.isActive()) return;
-        List<LanRoomManager.PlayerInfo> players = new java.util.ArrayList<>();
-        // Use the latest rendered lobby roster; request assignment only for a player still in the room.
-        String[] labels = tvRoomPlayers.getText().toString().split("\\n");
+        // Use the latest lobby roster; only the host can change team assignments.
         List<LanRoomManager.PlayerInfo> roster = roomManager.getPlayersSnapshot();
         if (roster.isEmpty()) return;
         String[] playerNames = new String[roster.size()];
