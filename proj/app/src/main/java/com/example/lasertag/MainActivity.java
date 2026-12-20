@@ -228,6 +228,8 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
             roomManager.setTeamColor(next);
         });
 
+        tvRoomPlayers.setOnClickListener(v -> showTeamAssignmentDialog());
+
         enterImmersive();
         if (hasCamera()) {
             startCameraAndLobby();
@@ -368,9 +370,39 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
         gameView.setInputEnabled(true);
     }
 
+    private void showTeamAssignmentDialog() {
+        if (roomManager == null || !roomManager.isHost() || !roomManager.isActive()) return;
+        List<LanRoomManager.PlayerInfo> players = new java.util.ArrayList<>();
+        // Use the latest rendered lobby roster; request assignment only for a player still in the room.
+        String[] labels = tvRoomPlayers.getText().toString().split("\\n");
+        List<LanRoomManager.PlayerInfo> roster = roomManager.getPlayersSnapshot();
+        if (roster.isEmpty()) return;
+        String[] playerNames = new String[roster.size()];
+        for (int i = 0; i < roster.size(); i++) {
+            LanRoomManager.PlayerInfo p = roster.get(i);
+            playerNames[i] = p.name + " — " + LanRoomManager.colorName(p.teamId) + " TEAM";
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Choose a player")
+                .setItems(playerNames, (dialog, which) -> {
+                    LanRoomManager.PlayerInfo selected = roster.get(which);
+                    String[] teams = {"Red Team", "Green Team", "Cyan Team", "Yellow Team"};
+                    int[] teamIds = {
+                            LanRoomManager.COLOR_RED, LanRoomManager.COLOR_GREEN,
+                            LanRoomManager.COLOR_CYAN, LanRoomManager.COLOR_YELLOW
+                    };
+                    new AlertDialog.Builder(this)
+                            .setTitle("Assign " + selected.name + " to")
+                            .setItems(teams, (teamDialog, teamIndex) ->
+                                    roomManager.assignPlayerTeam(selected.id, teamIds[teamIndex]))
+                            .show();
+                })
+                .setNegativeButton("CLOSE", null)
+                .show();
+    }
+
     // =====================================================================================
     //  LanRoomManager.Listener (called on main thread)
-    // =====================================================================================
     @Override
     public void onLobbyUpdated(String roomCode, String localIp, boolean isHost, int localId,
                                List<LanRoomManager.PlayerInfo> players) {
@@ -382,6 +414,7 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
             if (sb.length() > 0) sb.append('\n');
             sb.append(p.name)
               .append("  [").append(LanRoomManager.colorName(p.colorId)).append("]")
+              .append("  ").append(LanRoomManager.colorName(p.teamId)).append(" TEAM")
               .append("  HP:").append(p.hp)
               .append("  PTS:").append(p.score);
             if (p.id == localId) sb.append("  (YOU)");
