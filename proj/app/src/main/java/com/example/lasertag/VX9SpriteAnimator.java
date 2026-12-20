@@ -105,7 +105,10 @@ final class VX9SpriteAnimator {
         if (!isReady()) return;
         int height = Math.max(1, Math.round(screenHeight * 0.70f));
         int width = Math.round(height * (FRAME_W / (float) FRAME_H));
-        int rightInset = Math.round(screenWidth * 0.025f);\n        int bottomInset = Math.round(screenHeight * 0.012f);\n        destination.set(screenWidth - width - rightInset, screenHeight - height - bottomInset,\n                screenWidth - rightInset, screenHeight - bottomInset);
+        int rightInset = Math.round(screenWidth * 0.025f);
+        int bottomInset = Math.round(screenHeight * 0.012f);
+        destination.set(screenWidth - width - rightInset, screenHeight - height - bottomInset,
+                screenWidth - rightInset, screenHeight - bottomInset);
 
         // Match the legacy weapon's motion so the sprite does not feel detached
         // from the player's movement, camera sway, and shot recoil.
