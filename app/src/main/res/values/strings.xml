@@ -21,4 +21,6 @@
     <string name="btn_start_match">START MATCH</string>
     <string name="btn_leave">LEAVE</string>
     <string name="btn_lobby">LOBBY</string>
+    <string name="btn_mp_settings">SETTINGS</string>
+    <string name="settings_title">Multiplayer Settings</string>
 </resources>

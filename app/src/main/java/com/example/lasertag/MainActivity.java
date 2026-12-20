@@ -44,6 +44,11 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
     private View menuGroup;
     private View joinGroup;
     private View roomGroup;
+    private View settingsGroup;
+    private Button btnToggleHitMode;
+    private Button btnToggleDamage;
+    private Button btnToggleSfx;
+    private Button btnToggleVib;
     private TextView tvLobbyStatus;
     private TextView tvRoomCode;
     private TextView tvRoomPlayers;
@@ -57,6 +62,10 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
     private boolean cameraAttached = false;
     private boolean askedOnce = false;
     private boolean inMatch = false;
+    private boolean sfxEnabled = true;
+    private boolean vibrateEnabled = true;
+    private boolean requireColorMatch = true;
+    private int shotDamage = 25;
 
     private final ActivityResultLauncher<String[]> permissionLauncher =
             registerForActivityResult(new ActivityResultContracts.RequestMultiplePermissions(),
@@ -88,6 +97,11 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
         menuGroup = findViewById(R.id.menuGroup);
         joinGroup = findViewById(R.id.joinGroup);
         roomGroup = findViewById(R.id.roomGroup);
+        settingsGroup = findViewById(R.id.settingsGroup);
+        btnToggleHitMode = findViewById(R.id.btnToggleHitMode);
+        btnToggleDamage = findViewById(R.id.btnToggleDamage);
+        btnToggleSfx = findViewById(R.id.btnToggleSfx);
+        btnToggleVib = findViewById(R.id.btnToggleVib);
         tvLobbyStatus = findViewById(R.id.tvLobbyStatus);
         tvRoomCode = findViewById(R.id.tvRoomCode);
         tvRoomPlayers = findViewById(R.id.tvRoomPlayers);
@@ -121,6 +135,7 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
             menuGroup.setVisibility(View.GONE);
             joinGroup.setVisibility(View.VISIBLE);
             roomGroup.setVisibility(View.GONE);
+            settingsGroup.setVisibility(View.GONE);
             tvLobbyStatus.setText("Enter the 4-letter code from the host phone");
         });
 
@@ -139,6 +154,42 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
             gameView.setEnemyColorMask(0);
             gameView.setRoomHudText("PRACTICE");
             enterMatch();
+        });
+
+        findViewById(R.id.btnSettingsOpen).setOnClickListener(v -> {
+            menuGroup.setVisibility(View.GONE);
+            joinGroup.setVisibility(View.GONE);
+            roomGroup.setVisibility(View.GONE);
+            settingsGroup.setVisibility(View.VISIBLE);
+            tvLobbyStatus.setText("Choose hit detection & match options");
+        });
+
+        findViewById(R.id.btnSettingsBack).setOnClickListener(v -> showMenuGroup());
+
+        btnToggleHitMode.setOnClickListener(v -> {
+            requireColorMatch = !requireColorMatch;
+            roomManager.setRequireColorMatch(requireColorMatch);
+            btnToggleHitMode.setText(requireColorMatch ? "HIT: COLOR BADGE" : "HIT: FREE TEST");
+        });
+
+        btnToggleDamage.setOnClickListener(v -> {
+            if (shotDamage == 25) shotDamage = 50;
+            else if (shotDamage == 50) shotDamage = 20;
+            else shotDamage = 25;
+            roomManager.setShotDamage(shotDamage);
+            btnToggleDamage.setText("DMG: " + shotDamage);
+        });
+
+        btnToggleSfx.setOnClickListener(v -> {
+            sfxEnabled = !sfxEnabled;
+            gameView.setSfxEnabled(sfxEnabled);
+            btnToggleSfx.setText(sfxEnabled ? "SFX: ON" : "SFX: OFF");
+        });
+
+        btnToggleVib.setOnClickListener(v -> {
+            vibrateEnabled = !vibrateEnabled;
+            gameView.setVibrateEnabled(vibrateEnabled);
+            btnToggleVib.setText(vibrateEnabled ? "VIBRATE: ON" : "VIBRATE: OFF");
         });
 
         btnStartMatch.setOnClickListener(v -> roomManager.startMatchAsHost());
@@ -220,12 +271,14 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
         menuGroup.setVisibility(View.VISIBLE);
         joinGroup.setVisibility(View.GONE);
         roomGroup.setVisibility(View.GONE);
+        settingsGroup.setVisibility(View.GONE);
         tvLobbyStatus.setText(R.string.lobby_subtitle);
     }
 
     private void showRoomGroup(boolean isHost) {
         menuGroup.setVisibility(View.GONE);
         joinGroup.setVisibility(View.GONE);
+        settingsGroup.setVisibility(View.GONE);
         roomGroup.setVisibility(View.VISIBLE);
         btnStartMatch.setVisibility(isHost ? View.VISIBLE : View.GONE);
     }

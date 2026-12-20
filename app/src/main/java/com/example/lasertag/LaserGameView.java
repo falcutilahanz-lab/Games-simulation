@@ -263,6 +263,8 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
     private SoundManager sound;
     private Vibrator vibrator;
     private boolean canVibrate = false;
+    private volatile boolean sfxEnabled = true;
+    private volatile boolean vibrateEnabled = true;
 
     // camera
     private LifecycleOwner lifecycleOwner;
@@ -380,6 +382,14 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
 
     public int getDetectedTargetColor() {
         return detectedTargetColor;
+    }
+
+    public void setSfxEnabled(boolean enabled) {
+        sfxEnabled = enabled;
+    }
+
+    public void setVibrateEnabled(boolean enabled) {
+        vibrateEnabled = enabled;
     }
 
     // =====================================================================================
@@ -1118,10 +1128,10 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
             addMarker(hx, hy, kill);
             if (kill) {
                 explode(hx, hy, 0.08f * sh);
-                if (sound != null) sound.play(SoundManager.EXPLODE);
+                if (sfxEnabled && sound != null) sound.play(SoundManager.EXPLODE);
                 vibrate(35);
                 addShake(13f * density);
-            } else if (sound != null) {
+            } else if (sfxEnabled && sound != null) {
                 sound.play(SoundManager.HIT);
             }
         }
@@ -1146,7 +1156,7 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
         playerHp = Math.max(0f, playerHp - dmg);
         damageFlash = 1f;
         addShake(10f * density);
-        if (sound != null) sound.play(SoundManager.DAMAGE);
+        if (sfxEnabled && sound != null) sound.play(SoundManager.DAMAGE);
         vibrate(60);
         if (playerHp <= 0f) {
             gameOver = true;
@@ -1212,12 +1222,12 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
                 magRot = 0f;
                 if (stateT >= 0.30f) {
                     magOffset = 0f;
-                    if (sound != null) sound.play(SoundManager.MAG_IN);
+                    if (sfxEnabled && sound != null) sound.play(SoundManager.MAG_IN);
                     vibrate(18);
                     addShake(3f * density);
                     gunState = GunState.SLIDE_RACK;
                     stateT = 0f;
-                    if (sound != null) sound.play(SoundManager.SLIDE);
+                    if (sfxEnabled && sound != null) sound.play(SoundManager.SLIDE);
                 }
                 break;
             }
@@ -1246,7 +1256,7 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
         magAlpha = 1f;
         magRot = 0f;
         ammo = 0;
-        if (sound != null) sound.play(SoundManager.MAG_OUT);
+        if (sfxEnabled && sound != null) sound.play(SoundManager.MAG_OUT);
         vibrate(15);
         addShake(2.5f * density);
     }
@@ -1269,7 +1279,7 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
             shoot();
             triggerReleased = false;
         } else if (triggerReleased) {
-            if (sound != null) sound.play(SoundManager.EMPTY);
+            if (sfxEnabled && sound != null) sound.play(SoundManager.EMPTY);
             vibrate(8);
             fireCooldown = 0.25f;
             triggerReleased = false;
@@ -1286,7 +1296,7 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
         flashT = FLASH_TIME;
         flashScale = 0.85f + rnd.nextFloat() * 0.3f;
         addShake(5f * density);
-        if (sound != null) sound.play(SoundManager.LASER);
+        if (sfxEnabled && sound != null) sound.play(SoundManager.LASER);
         vibrate(14);
 
         buildGunMatrix();
@@ -1404,7 +1414,7 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
 
     @SuppressWarnings("deprecation")
     private void vibrate(int ms) {
-        if (!canVibrate || vibrator == null) return;
+        if (!vibrateEnabled || !canVibrate || vibrator == null) return;
         try {
             if (Build.VERSION.SDK_INT >= 26) {
                 vibrator.vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE));

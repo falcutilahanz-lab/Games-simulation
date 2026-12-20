@@ -102,6 +102,8 @@ public final class LanRoomManager {
     private volatile int localColorId = COLOR_NONE;
     private volatile int localScore = 0;
     private volatile String localIp = "";
+    private volatile int shotDamage = SHOT_DAMAGE;
+    private volatile boolean requireColorMatch = true;
 
     // Host state
     private ServerSocket serverSocket;
@@ -182,6 +184,10 @@ public final class LanRoomManager {
     public int getLocalPlayerId() { return localPlayerId; }
     public int getLocalColorId() { return localColorId; }
     public String getLocalIp() { return localIp; }
+    public int getShotDamage() { return shotDamage; }
+    public void setShotDamage(int dmg) { shotDamage = Math.max(5, Math.min(100, dmg)); }
+    public boolean isRequireColorMatch() { return requireColorMatch; }
+    public void setRequireColorMatch(boolean req) { requireColorMatch = req; }
 
     /** Bitmask of living enemy colors (bit 1<<colorId). */
     public synchronized int getEnemyColorMask() {
@@ -380,35 +386,39 @@ public final class LanRoomManager {
     }
 
     private void processShotOnHost(int shooterId, int targetColorId) {
-        if (targetColorId == COLOR_NONE) return;
+        boolean needColor = requireColorMatch;
+        if (needColor && targetColorId == COLOR_NONE) return;
+        int dmg = shotDamage;
         PlayerInfo shooter = null;
         PlayerInfo target = null;
         synchronized (hostPlayers) {
             for (PlayerInfo p : hostPlayers) {
                 if (p.id == shooterId) shooter = p;
-                if (p.id != shooterId && p.colorId == targetColorId && p.hp > 0 && target == null) {
-                    target = p;
+                if (p.id != shooterId && p.hp > 0 && target == null) {
+                    if (!needColor || p.colorId == targetColorId) {
+                        target = p;
+                    }
                 }
             }
             if (shooter == null || target == null || shooter.hp <= 0) return;
 
-            target.hp = Math.max(0, target.hp - SHOT_DAMAGE);
+            target.hp = Math.max(0, target.hp - dmg);
             boolean killed = target.hp == 0;
-            shooter.score += killed ? 100 : 25;
+            shooter.score += killed ? 100 : dmg;
 
             int newHp = target.hp;
             int newScore = shooter.score;
             int targetId = target.id;
             if (shooterId == localPlayerId) localScore = newScore;
 
-            broadcastToAll("DMG|" + targetId + "|" + SHOT_DAMAGE + "|" + shooterId + "|" + newHp);
+            broadcastToAll("DMG|" + targetId + "|" + dmg + "|" + shooterId + "|" + newHp);
             broadcastToAll("HITOK|" + shooterId + "|" + (killed ? "1" : "0") + "|" + newScore);
             if (killed) {
                 broadcastToAll("KILL|" + targetId + "|" + shooterId);
             }
 
             if (targetId == localPlayerId) {
-                main.post(() -> listener.onDamageTaken(SHOT_DAMAGE, newHp));
+                main.post(() -> listener.onDamageTaken(dmg, newHp));
             }
             if (shooterId == localPlayerId) {
                 main.post(() -> listener.onShotResult(true, killed, newScore));
@@ -620,7 +630,8 @@ public final class LanRoomManager {
     //  Local shot forwarding
     // =====================================================================================
     public void sendShot(int detectedColorId) {
-        if (!active || detectedColorId == COLOR_NONE) return;
+        if (!active) return;
+        if (requireColorMatch && detectedColorId == COLOR_NONE) return;
         if (isHost) {
             ioPool.execute(() -> processShotOnHost(localPlayerId, detectedColorId));
         } else {
