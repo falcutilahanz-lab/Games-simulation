@@ -1317,8 +1317,8 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
     }
 
     private void shoot() {
-        if (vx9Animator != null) vx9Animator.play("fire");
         ammo--;
+        if (vx9Animator != null) vx9Animator.play(ammo <= 0 ? "empty" : "fire");
         gunState = GunState.FIRING;
         stateT = 0f;
         fireCooldown = FIRE_INTERVAL;
