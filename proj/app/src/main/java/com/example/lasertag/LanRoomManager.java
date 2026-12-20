@@ -87,6 +87,7 @@ public final class LanRoomManager {
         void onDamageTaken(int amount, int newHp);
         void onShotResult(boolean hit, boolean killed, int myScore);
         void onMatchReset();
+        void onTeamColorChanged(int colorId);
         void onDisconnected(String reason);
     }
 
@@ -104,6 +105,8 @@ public final class LanRoomManager {
     private volatile String localIp = "";
     private volatile int shotDamage = SHOT_DAMAGE;
     private volatile boolean requireColorMatch = true;
+    // Shared cosmetic team color; independent from per-player color/detection logic.
+    private volatile int teamColorId = COLOR_CYAN;
 
     // Host state
     private ServerSocket serverSocket;
@@ -187,6 +190,14 @@ public final class LanRoomManager {
     public int getShotDamage() { return shotDamage; }
     public void setShotDamage(int dmg) { shotDamage = Math.max(5, Math.min(100, dmg)); }
     public boolean isRequireColorMatch() { return requireColorMatch; }
+    public int getTeamColorId() { return teamColorId; }
+    public void setTeamColor(int colorId) {
+        if (!isHost || !active) return;
+        if (colorId != COLOR_RED && colorId != COLOR_GREEN && colorId != COLOR_CYAN && colorId != COLOR_YELLOW) return;
+        teamColorId = colorId;
+        broadcastToAll("TEAMCOLOR|" + colorId);
+        main.post(() -> listener.onTeamColorChanged(colorId));
+    }
     public void setRequireColorMatch(boolean req) { requireColorMatch = req; }
 
     /** Bitmask of living enemy colors (bit 1<<colorId). */
@@ -313,6 +324,7 @@ public final class LanRoomManager {
             session = new ClientSession(pid, sock, out);
             sessions.add(session);
             session.send("WELCOME|" + pid + "|" + roomCode + "|" + colorId);
+            session.send("TEAMCOLOR|" + teamColorId);
             broadcastRoster();
 
             String line;
@@ -558,6 +570,12 @@ public final class LanRoomManager {
                 localScore = 0;
                 postStatus("Joined " + roomCode + "! Wear/show " + colorName(localColorId) + ".");
             }
+        } else if (line.startsWith("TEAMCOLOR|")) {
+            int selected = parseIntSafe(line.substring(10), COLOR_CYAN);
+            if (selected == COLOR_RED || selected == COLOR_GREEN || selected == COLOR_CYAN || selected == COLOR_YELLOW) {
+                teamColorId = selected;
+                main.post(() -> listener.onTeamColorChanged(selected));
+            }
         } else if (line.startsWith("ROSTER|")) {
             parseRoster(line.substring(7));
             postLobby();
@@ -648,6 +666,7 @@ public final class LanRoomManager {
         roomCode = "";
         localPlayerId = -1;
         localColorId = COLOR_NONE;
+        teamColorId = COLOR_CYAN;
 
         for (ClientSession s : sessions) s.close();
         sessions.clear();
