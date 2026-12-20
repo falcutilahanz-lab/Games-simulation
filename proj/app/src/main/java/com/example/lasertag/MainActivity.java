@@ -7,11 +7,13 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
+import android.text.InputType;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
@@ -70,6 +72,7 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
     private boolean requireColorMatch = true;
     private int shotDamage = 25;
     private AlertDialog pauseDialog;
+    private String roundHudText = "";
 
     private final ActivityResultLauncher<String[]> permissionLauncher =
             registerForActivityResult(new ActivityResultContracts.RequestMultiplePermissions(),
@@ -203,7 +206,7 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
             saveSettings();
         });
 
-        btnStartMatch.setOnClickListener(v -> roomManager.startMatchAsHost());
+        btnStartMatch.setOnClickListener(v -> showMatchSettingsDialog());
 
         findViewById(R.id.btnLeaveRoom).setOnClickListener(v -> {
             roomManager.close();
@@ -364,10 +367,64 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
         lobbyPanel.setVisibility(View.GONE);
         btnLeaveMatch.setText("PAUSE");
         btnLeaveMatch.setVisibility(View.VISIBLE);
-        btnRestartMatch.setVisibility(View.VISIBLE);
+        btnRestartMatch.setVisibility(roomManager != null && roomManager.isHost() ? View.VISIBLE : View.GONE);
         gameView.setVisibility(View.VISIBLE);
         gameView.requestMatchReset();
         gameView.setInputEnabled(true);
+    }
+
+    private void showMatchSettingsDialog() {
+        if (roomManager == null || !roomManager.isHost()) return;
+        if (roomManager.getPlayerCount() < 2) {
+            Toast.makeText(this, "At least 2 players are needed.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String[] options = {"Best of 3", "Best of 5", "Best of 7", "Custom rounds"};
+        new AlertDialog.Builder(this)
+                .setTitle("Choose match length")
+                .setItems(options, (dialog, which) -> {
+                    int[] rounds = {3, 5, 7};
+                    if (which < 3) showWinConditionDialog(rounds[which]);
+                    else showCustomRoundsDialog();
+                })
+                .setNegativeButton("CANCEL", null)
+                .show();
+    }
+
+    private void showCustomRoundsDialog() {
+        EditText input = new EditText(this);
+        input.setInputType(InputType.TYPE_CLASS_NUMBER);
+        input.setSingleLine(true);
+        input.setText("9");
+        new AlertDialog.Builder(this)
+                .setTitle("Custom best-of rounds (1–15)")
+                .setView(input)
+                .setNegativeButton("BACK", (dialog, which) -> showMatchSettingsDialog())
+                .setPositiveButton("NEXT", (dialog, which) -> {
+                    int rounds;
+                    try { rounds = Integer.parseInt(input.getText().toString().trim()); }
+                    catch (NumberFormatException e) { rounds = 0; }
+                    if (rounds < 1 || rounds > 15) {
+                        Toast.makeText(this, "Enter a number from 1 to 15.", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    if (rounds % 2 == 0) rounds = Math.min(15, rounds + 1);
+                    showWinConditionDialog(rounds);
+                })
+                .show();
+    }
+
+    private void showWinConditionDialog(int bestOf) {
+        String[] options = {"Last Team Standing", "Highest Score (90 seconds)"};
+        new AlertDialog.Builder(this)
+                .setTitle("Choose how to win")
+                .setItems(options, (dialog, which) -> {
+                    int condition = which == 1 ? LanRoomManager.WIN_HIGHEST_SCORE
+                            : LanRoomManager.WIN_LAST_TEAM_STANDING;
+                    roomManager.startMatchAsHost(bestOf, condition);
+                })
+                .setNegativeButton("CANCEL", null)
+                .show();
     }
 
     private void showTeamAssignmentDialog() {
@@ -420,7 +477,8 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
         tvRoomPlayers.setText(sb.toString());
 
         gameView.setEnemyColorMask(roomManager.getEnemyColorMask());
-        gameView.setRoomHudText("ROOM " + roomCode + " · " + players.size() + "P · TEAM " + LanRoomManager.colorName(roomManager.getTeamColorId()));
+        if (!inMatch) gameView.setRoomHudText("ROOM " + roomCode + " · " + players.size() + "P · TEAM " + LanRoomManager.colorName(roomManager.getTeamColorId()));
+        btnRestartMatch.setVisibility(inMatch && isHost ? View.VISIBLE : View.GONE);
         btnTeamColor.setText("TEAM COLOR: " + LanRoomManager.colorName(roomManager.getTeamColorId()));
         btnTeamColor.setEnabled(isHost);
     }
@@ -433,6 +491,42 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
     @Override
     public void onMatchStarted() {
         enterMatch();
+    }
+
+    @Override
+    public void onRoundStarted(int roundNumber, int bestOfRounds, int winCondition) {
+        if (!inMatch) enterMatch();
+        else {
+            gameView.requestMatchReset();
+            gameView.setInputEnabled(true);
+        }
+        roundHudText = "ROUND " + roundNumber + "/" + bestOfRounds
+                + (winCondition == LanRoomManager.WIN_HIGHEST_SCORE ? " · 90s" : " · LAST TEAM STANDING");
+        gameView.setRoomHudText(roundHudText);
+        btnRestartMatch.setVisibility(roomManager != null && roomManager.isHost() ? View.VISIBLE : View.GONE);
+    }
+
+    @Override
+    public void onRoundStatus(String message) {
+        roundHudText = message;
+        gameView.setRoomHudText(roundHudText);
+    }
+
+    @Override
+    public void onRoundEnded(String message, boolean matchFinished) {
+        gameView.setInputEnabled(false);
+        roundHudText = matchFinished ? "MATCH COMPLETE" : "ROUND COMPLETE";
+        gameView.setRoomHudText(roundHudText);
+        if (matchFinished) {
+            new AlertDialog.Builder(this)
+                    .setTitle("Match Results")
+                    .setMessage(message)
+                    .setCancelable(false)
+                    .setPositiveButton("BACK TO LOBBY", (dialog, which) -> leaveMatchToLobby())
+                    .show();
+        } else {
+            Toast.makeText(this, message, Toast.LENGTH_LONG).show();
+        }
     }
 
     @Override
@@ -457,7 +551,8 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
     @Override
     public void onTeamColorChanged(int colorId) {
         btnTeamColor.setText("TEAM COLOR: " + LanRoomManager.colorName(colorId));
-        gameView.setRoomHudText("ROOM " + roomManager.getRoomCode() + " · TEAM " + LanRoomManager.colorName(colorId));
+        gameView.setRoomHudText(inMatch && !roundHudText.isEmpty() ? roundHudText
+                : "ROOM " + roomManager.getRoomCode() + " · TEAM " + LanRoomManager.colorName(colorId));
     }
 
     private void leaveMatchToLobby() {
