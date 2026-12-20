@@ -257,8 +257,8 @@ public final class LanRoomManager {
         return mask;
     }
 
-    public synchronized int getPlayerCount() {
-        return cachedPlayers.size();
+    public int getPlayerCount() {
+        synchronized (cachedPlayers) { return cachedPlayers.size(); }
     }
 
     public List<PlayerInfo> getPlayersSnapshot() {
@@ -495,6 +495,12 @@ public final class LanRoomManager {
             int colorId;
             String pname = sanitize(joinLine.substring(5), "PLAYER");
             synchronized (hostPlayers) {
+                if (roundInProgress || matchFinished) {
+                    out.write("IN_PROGRESS\n");
+                    out.flush();
+                    sock.close();
+                    return;
+                }
                 if (hostPlayers.size() >= MAX_PLAYERS) {
                     out.write("FULL\n");
                     out.flush();
@@ -630,7 +636,7 @@ public final class LanRoomManager {
             }
         }
         broadcastRoster();
-        if (killed) checkLastTeamStanding();
+        checkLastTeamStanding();
     }
 
     private void broadcastRoster() {
@@ -756,6 +762,8 @@ public final class LanRoomManager {
     private void handleClientLine(String line) {
         if (line.equals("FULL")) {
             postDisconnected("Room is full (max " + MAX_PLAYERS + " players).");
+        } else if (line.equals("IN_PROGRESS")) {
+            postDisconnected("A match is already in progress. Join after it ends.");
         } else if (line.startsWith("WELCOME|")) {
             String[] p = line.split("\\|");
             if (p.length >= 4) {
