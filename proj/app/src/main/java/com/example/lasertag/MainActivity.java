@@ -58,6 +58,8 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
     private EditText etHostIp;
     private Button btnStartMatch;
     private Button btnLeaveMatch;
+    private Button btnRestartMatch;
+    private Button btnTeamColor;
 
     private LanRoomManager roomManager;
     private boolean cameraAttached = false;
@@ -112,6 +114,8 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
         etHostIp = findViewById(R.id.etHostIp);
         btnStartMatch = findViewById(R.id.btnStartMatch);
         btnLeaveMatch = findViewById(R.id.btnLeaveMatch);
+        btnRestartMatch = findViewById(R.id.btnRestartMatch);
+        btnTeamColor = findViewById(R.id.btnTeamColor);
 
         roomManager = new LanRoomManager(this);
         loadSavedSettings();
@@ -207,6 +211,22 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
         });
 
         btnLeaveMatch.setOnClickListener(v -> showPauseMenu());
+        btnRestartMatch.setOnClickListener(v -> {
+            if (roomManager != null && roomManager.isActive()) {
+                roomManager.resetMatch();
+            } else {
+                gameView.requestMatchReset();
+            }
+        });
+        btnTeamColor.setOnClickListener(v -> {
+            if (roomManager == null || !roomManager.isHost()) return;
+            int current = roomManager.getTeamColorId();
+            int next = current == LanRoomManager.COLOR_CYAN ? LanRoomManager.COLOR_RED
+                    : current == LanRoomManager.COLOR_RED ? LanRoomManager.COLOR_GREEN
+                    : current == LanRoomManager.COLOR_GREEN ? LanRoomManager.COLOR_YELLOW
+                    : LanRoomManager.COLOR_CYAN;
+            roomManager.setTeamColor(next);
+        });
 
         enterImmersive();
         if (hasCamera()) {
@@ -314,6 +334,7 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
             gameView.setVisibility(View.GONE);
             lobbyPanel.setVisibility(View.VISIBLE);
             btnLeaveMatch.setVisibility(View.GONE);
+            btnRestartMatch.setVisibility(View.GONE);
             showMenuGroup();
         } else {
             gameView.setVisibility(View.VISIBLE);
@@ -341,6 +362,7 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
         lobbyPanel.setVisibility(View.GONE);
         btnLeaveMatch.setText("PAUSE");
         btnLeaveMatch.setVisibility(View.VISIBLE);
+        btnRestartMatch.setVisibility(View.VISIBLE);
         gameView.setVisibility(View.VISIBLE);
         gameView.requestMatchReset();
         gameView.setInputEnabled(true);
@@ -367,7 +389,9 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
         tvRoomPlayers.setText(sb.toString());
 
         gameView.setEnemyColorMask(roomManager.getEnemyColorMask());
-        gameView.setRoomHudText("ROOM " + roomCode + " · " + players.size() + "P");
+        gameView.setRoomHudText("ROOM " + roomCode + " · " + players.size() + "P · TEAM " + LanRoomManager.colorName(roomManager.getTeamColorId()));
+        btnTeamColor.setText("TEAM COLOR: " + LanRoomManager.colorName(roomManager.getTeamColorId()));
+        btnTeamColor.setEnabled(isHost);
     }
 
     @Override
@@ -399,6 +423,12 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
         gameView.requestMatchReset();
     }
 
+    @Override
+    public void onTeamColorChanged(int colorId) {
+        btnTeamColor.setText("TEAM COLOR: " + LanRoomManager.colorName(colorId));
+        gameView.setRoomHudText("ROOM " + roomManager.getRoomCode() + " · TEAM " + LanRoomManager.colorName(colorId));
+    }
+
     private void leaveMatchToLobby() {
         inMatch = false;
         if (pauseDialog != null) {
@@ -411,6 +441,7 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
         gameView.setInputEnabled(false);
         gameView.setVisibility(View.GONE);
         btnLeaveMatch.setVisibility(View.GONE);
+        btnRestartMatch.setVisibility(View.GONE);
         showMenuGroup();
         lobbyPanel.setVisibility(View.VISIBLE);
     }
@@ -427,6 +458,7 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
         gameView.setInputEnabled(false);
         gameView.setVisibility(View.GONE);
         btnLeaveMatch.setVisibility(View.GONE);
+        btnRestartMatch.setVisibility(View.GONE);
         lobbyPanel.setVisibility(View.VISIBLE);
         showMenuGroup();
         tvLobbyStatus.setText(reason);
