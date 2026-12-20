@@ -55,11 +55,8 @@ import java.util.concurrent.Executors;
 /**
  * Layered 2D first-person laser-tag overlay drawn on a translucent SurfaceView above a CameraX preview.
  *
- * Multiplayer-ready build: solo drone AI, wave spawning, and self-damage timers have been removed.
- * Contains: fixed-timestep game thread, CameraX lifecycle, gun state machine (IDLE/FIRING/MAG_OUT/
- * MAG_IN/SLIDE_RACK/EMPTY), layered gun sprites with tilted grip pivot, VFX pools, HUD with readable
- * text shadows, touch input (including tilted swipe-reload), gyroscope parallax, haptics, and
- * lightweight hooks for future network/room-sync integration. No allocation happens in the draw path.
+ * Multiplayer-ready build with zero-allocation YUV center color detection for Light Wars-style
+ * camera aiming on 3-4 GB RAM phones.
  */
 public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback, SensorEventListener {
 
@@ -67,59 +64,46 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
     //  Multiplayer sync hook
     // =====================================================================================
     public interface ShotListener {
-        /** Called on the game thread after each local shot (normalized aim coordinates 0..1). */
-        void onShotFired(float normAimX, float normAimY, int ammoRemaining);
+        /** Called on the game thread after each local shot (detectedColor matches LanRoomManager.COLOR_*). */
+        void onShotFired(float normAimX, float normAimY, int ammoRemaining, int detectedColor);
     }
 
     // =====================================================================================
-    //  TUNABLE ANCHORS / PIVOTS  (all "fractions" are relative to the scaled gun_body bitmap:
-    //  x * gunWidth, y * gunHeight, origin = top-left of gun_body)
+    //  TUNABLE ANCHORS / PIVOTS
     // =====================================================================================
-    /** gun_body width as a fraction of screen width (also capped by GUN_MAX_HEIGHT_FRAC). */
     public static final float GUN_WIDTH_FRAC = 0.28f;
-    /** gun_body height cap as a fraction of screen height. */
     public static final float GUN_MAX_HEIGHT_FRAC = 0.42f;
-    /** Right edge / bottom edge of unrotated gun_body on screen (fractions of screen size). */
     public static final float GUN_RIGHT_FRAC = 0.77f;
     public static final float GUN_BOTTOM_FRAC = 0.84f;
-    /** Base tilt angle in degrees (negative tilts barrel up-left toward center crosshair). */
     public static final float GUN_BASE_ROT_DEG = -13.5f;
 
-    /** Barrel tip (tracer origin + muzzle flash anchor). Verified against gun_body.jpg (0.057, 0.406 core). */
     public static final float MUZZLE_X = 0.04f;
     public static final float MUZZLE_Y = 0.41f;
-    /** muzzle_flash width relative to gun width. Its RIGHT-CENTER edge is pinned to the muzzle. */
     public static final float FLASH_W = 0.55f;
 
-    /** Recoil & base rotation pivot (roughly the shooter's grip). */
     public static final float RECOIL_PIV_X = 0.85f;
     public static final float RECOIL_PIV_Y = 0.80f;
     public static final float RECOIL_ROT_DEG = 4.5f;
-    public static final float RECOIL_BACK = 0.035f;   // x kick, * gunWidth
-    public static final float RECOIL_DOWN = 0.022f;   // y kick, * gunWidth
+    public static final float RECOIL_BACK = 0.035f;
+    public static final float RECOIL_DOWN = 0.022f;
 
-    /** gun_mag: height (x gunHeight), seated center-x, seated bottom-y, slide-out axis (deg from vertical), travel. */
     public static final float MAG_H = 0.56f;
     public static final float MAG_CX = 0.80f;
     public static final float MAG_BOTTOM = 1.00f;
     public static final float MAG_AXIS_DEG = 14f;
-    public static final float MAG_TRAVEL = 0.95f;     // * gunHeight for offset 1.0
+    public static final float MAG_TRAVEL = 0.95f;
 
-    /** gun_slide: width (x gunWidth), top-left position, rail axis (deg above horizontal), rack travel (x gunWidth). */
     public static final float SLIDE_W = 0.70f;
     public static final float SLIDE_X = 0.21f;
     public static final float SLIDE_Y = -0.15f;
     public static final float SLIDE_AXIS_DEG = 14f;
     public static final float SLIDE_TRAVEL = 0.16f;
 
-    /** Swipe-able magazine zone (gun-local fractions; extends below the gun on purpose). */
     public static final float MAGZONE_L = 0.55f, MAGZONE_T = 0.45f, MAGZONE_R = 1.05f, MAGZONE_B = 1.60f;
 
-    /** Gyro parallax. Flip a sign to -1 if the gun drifts the wrong way on your device. */
     public static final float PARALLAX_SIGN_X = 1f;
     public static final float PARALLAX_SIGN_Y = 1f;
 
-    /** Used only when a sprite PNG is missing: width/height ratios of the programmatic fallback shapes. */
     private static final float FB_GUN_H_OVER_W = 0.72f;
     private static final float FB_MAG_W_OVER_H = 0.65f;
     private static final float FB_SLIDE_H_OVER_W = 0.53f;
@@ -153,16 +137,19 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
     private static final int RED = 0xFF3B30;
     private static final int ORANGE = 0xFF9500;
 
+    private static final String[] TARGET_LABELS = {
+            "", "LOCK: RED", "LOCK: GREEN", "LOCK: CYAN", "LOCK: YELLOW"
+    };
+
     // =====================================================================================
     //  State
     // =====================================================================================
-    // particles (struct of arrays)
     private final float[] ppx = new float[MAX_PARTICLES], ppy = new float[MAX_PARTICLES];
     private final float[] pvx = new float[MAX_PARTICLES], pvy = new float[MAX_PARTICLES];
     private final float[] plife = new float[MAX_PARTICLES], pmax = new float[MAX_PARTICLES];
     private final float[] psize = new float[MAX_PARTICLES];
     private final int[] pcolor = new int[MAX_PARTICLES];
-    private final byte[] ptype = new byte[MAX_PARTICLES];   // 0 spark line, 1 glow dot, 2 smoke
+    private final byte[] ptype = new byte[MAX_PARTICLES];
     private int pHead = 0;
 
     private final float[] tx1 = new float[MAX_TRACERS], ty1 = new float[MAX_TRACERS];
@@ -198,6 +185,9 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
     private volatile float pendingHitNormX = 0.5f, pendingHitNormY = 0.5f;
     private volatile boolean resetRequested = false;
     private volatile ShotListener shotListener;
+    private volatile int enemyColorMask = 0;
+    private volatile int detectedTargetColor = LanRoomManager.COLOR_NONE;
+    private volatile String roomHudText = "";
 
     private float damageFlash = 0f;
     private boolean gameOver = false;
@@ -210,12 +200,12 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
     private volatile String scoreText = "SCORE 0";
     private final String[] ammoText = new String[MAG_SIZE + 1];
 
-    // input (written on UI thread, consumed on game thread)
     private volatile boolean fireHeld = false;
     private volatile boolean reloadRequested = false;
     private volatile boolean swipeEject = false;
     private volatile boolean swipeInsert = false;
     private volatile boolean restartRequested = false;
+    private volatile boolean inputEnabled = true;
     private int firePointer = -1;
     private int swipePointer = -1;
     private float swipeStartY = 0f;
@@ -250,8 +240,8 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
     private volatile boolean assetsReady = false;
 
     private final Matrix gunMatrix = new Matrix();
-    private final float[] pts = new float[2];       // game thread only
-    private final float[] touchPts = new float[2];  // UI thread only
+    private final float[] pts = new float[2];
+    private final float[] touchPts = new float[2];
     private float muzzleX, muzzleY;
 
     // paints (allocated once)
@@ -273,6 +263,8 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
     private SoundManager sound;
     private Vibrator vibrator;
     private boolean canVibrate = false;
+    private volatile boolean sfxEnabled = true;
+    private volatile boolean vibrateEnabled = true;
 
     // camera
     private LifecycleOwner lifecycleOwner;
@@ -284,9 +276,6 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
     private volatile int cameraLuma = -1;
     private volatile String cameraStatus = "";
 
-    // =====================================================================================
-    //  Construction
-    // =====================================================================================
     public LaserGameView(Context context) {
         super(context);
         init(context);
@@ -345,6 +334,23 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
         shotListener = listener;
     }
 
+    public void setInputEnabled(boolean enabled) {
+        inputEnabled = enabled;
+        if (!enabled) {
+            fireHeld = false;
+            firePointer = -1;
+            swipePointer = -1;
+        }
+    }
+
+    public void setEnemyColorMask(int mask) {
+        enemyColorMask = mask;
+    }
+
+    public void setRoomHudText(String label) {
+        roomHudText = label == null ? "" : label;
+    }
+
     public void setRemoteScore(int newScore) {
         score = Math.max(0, newScore);
         scoreText = "SCORE " + score;
@@ -352,6 +358,15 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
 
     public void applyRemoteDamage(float dmg) {
         if (dmg > 0f) pendingRemoteDamage += dmg;
+    }
+
+    public void setRemoteHp(float hp) {
+        playerHp = clamp(hp, 0f, PLAYER_MAX_HP);
+        if (playerHp <= 0f && !gameOver) {
+            gameOver = true;
+            gameOverT = 0f;
+            fireHeld = false;
+        }
     }
 
     public void onRemoteHitConfirmed(float normX, float normY, boolean eliminated) {
@@ -365,8 +380,20 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
         resetRequested = true;
     }
 
+    public int getDetectedTargetColor() {
+        return detectedTargetColor;
+    }
+
+    public void setSfxEnabled(boolean enabled) {
+        sfxEnabled = enabled;
+    }
+
+    public void setVibrateEnabled(boolean enabled) {
+        vibrateEnabled = enabled;
+    }
+
     // =====================================================================================
-    //  Host lifecycle (called from MainActivity)
+    //  Host lifecycle
     // =====================================================================================
     public void onHostResume() {
         hostResumed = true;
@@ -400,7 +427,7 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
     }
 
     // =====================================================================================
-    //  CameraX
+    //  CameraX + YUV center color detection
     // =====================================================================================
     public void attachCamera(LifecycleOwner owner, PreviewView preview) {
         lifecycleOwner = owner;
@@ -447,7 +474,6 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
                     cameraProvider.bindToLifecycle(lifecycleOwner,
                             CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis);
                 } catch (Exception two) {
-                    // Some very old devices can't run preview + analysis together: preview only.
                     analysis.clearAnalyzer();
                     cameraProvider.unbindAll();
                     cameraProvider.bindToLifecycle(lifecycleOwner,
@@ -461,38 +487,77 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
         }, ContextCompat.getMainExecutor(app));
     }
 
-    /** Low-res analysis hook (640x480). Currently samples center luma; extend for real hit detection. */
+    /** Samples the center 24x24 patch from YUV_420_888 to compute luma + dominant target badge color. */
     private void analyzeFrame(ImageProxy image) {
         try {
-            if ((++frameCounter & 3) == 0) {
-                ImageProxy.PlaneProxy plane = image.getPlanes()[0];
-                ByteBuffer buf = plane.getBuffer();
-                int rowStride = plane.getRowStride();
-                int pixelStride = plane.getPixelStride();
-                int w = image.getWidth();
-                int h = image.getHeight();
-                int x0 = Math.max(0, w / 2 - 16);
-                int y0 = Math.max(0, h / 2 - 16);
-                int sum = 0, n = 0;
-                for (int y = 0; y < 32; y += 2) {
-                    for (int x = 0; x < 32; x += 2) {
-                        int idx = (y0 + y) * rowStride + (x0 + x) * pixelStride;
-                        if (idx >= 0 && idx < buf.limit()) {
-                            sum += buf.get(idx) & 0xFF;
-                            n++;
+            if ((++frameCounter & 1) == 0) {
+                ImageProxy.PlaneProxy[] planes = image.getPlanes();
+                if (planes.length >= 3) {
+                    ByteBuffer yBuf = planes[0].getBuffer();
+                    ByteBuffer uBuf = planes[1].getBuffer();
+                    ByteBuffer vBuf = planes[2].getBuffer();
+                    int yRow = planes[0].getRowStride(), yPix = planes[0].getPixelStride();
+                    int uRow = planes[1].getRowStride(), uPix = planes[1].getPixelStride();
+                    int vRow = planes[2].getRowStride(), vPix = planes[2].getPixelStride();
+                    int w = image.getWidth();
+                    int h = image.getHeight();
+                    int x0 = Math.max(0, w / 2 - 12);
+                    int y0 = Math.max(0, h / 2 - 12);
+
+                    int sumY = 0, sumU = 0, sumV = 0, n = 0;
+                    for (int y = 0; y < 24; y += 2) {
+                        int py = y0 + y;
+                        int uy = py >> 1;
+                        for (int x = 0; x < 24; x += 2) {
+                            int px = x0 + x;
+                            int ux = px >> 1;
+                            int yi = py * yRow + px * yPix;
+                            int ui = uy * uRow + ux * uPix;
+                            int vi = uy * vRow + ux * vPix;
+                            if (yi >= 0 && yi < yBuf.limit()
+                                    && ui >= 0 && ui < uBuf.limit()
+                                    && vi >= 0 && vi < vBuf.limit()) {
+                                sumY += yBuf.get(yi) & 0xFF;
+                                sumU += uBuf.get(ui) & 0xFF;
+                                sumV += vBuf.get(vi) & 0xFF;
+                                n++;
+                            }
                         }
                     }
+                    if (n > 0) {
+                        int avgY = sumY / n;
+                        int avgU = (sumU / n) - 128;
+                        int avgV = (sumV / n) - 128;
+                        cameraLuma = avgY;
+
+                        int r = avgY + ((359 * avgV) >> 8);
+                        int g = avgY - ((88 * avgU + 183 * avgV) >> 8);
+                        int b = avgY + ((454 * avgU) >> 8);
+                        r = r < 0 ? 0 : (r > 255 ? 255 : r);
+                        g = g < 0 ? 0 : (g > 255 ? 255 : g);
+                        b = b < 0 ? 0 : (b > 255 ? 255 : b);
+                        detectedTargetColor = classifyTargetColor(r, g, b);
+                    }
                 }
-                if (n > 0) cameraLuma = sum / n;
             }
         } catch (Throwable ignored) {
-            // never let analysis crash the pipeline
         } finally {
             image.close();
         }
     }
 
-    /** Average brightness (0-255) of the camera center, or -1 if unavailable. Hook for hit detection. */
+    private static int classifyTargetColor(int r, int g, int b) {
+        int max = Math.max(r, Math.max(g, b));
+        int min = Math.min(r, Math.min(g, b));
+        if (max < 85 || (max - min) < 55) return LanRoomManager.COLOR_NONE;
+
+        if (r > g + 45 && r > b + 45) return LanRoomManager.COLOR_RED;
+        if (g > r + 35 && g > b + 35) return LanRoomManager.COLOR_GREEN;
+        if (r > 135 && g > 130 && b < Math.min(r, g) - 55) return LanRoomManager.COLOR_YELLOW;
+        if (b > r + 40 && g > r + 25) return LanRoomManager.COLOR_CYAN;
+        return LanRoomManager.COLOR_NONE;
+    }
+
     public int getCameraLuma() {
         return cameraLuma;
     }
@@ -500,8 +565,7 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
     private void stopCamera() {
         try {
             if (cameraProvider != null) cameraProvider.unbindAll();
-        } catch (Throwable ignored) {
-        }
+        } catch (Throwable ignored) {}
         cameraProvider = null;
         if (analysisExecutor != null) {
             analysisExecutor.shutdownNow();
@@ -586,8 +650,7 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
                     } finally {
                         try {
                             getHolder().getSurface().unlockCanvasAndPost(c);
-                        } catch (Throwable ignored) {
-                        }
+                        } catch (Throwable ignored) {}
                     }
                 }
                 long spentMs = (System.nanoTime() - now) / 1_000_000L;
@@ -636,7 +699,7 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
                 }
             }
         } catch (Throwable ignored) {
-            sensorsRegistered = false;   // device without usable sensors: parallax simply stays at 0
+            sensorsRegistered = false;
         }
     }
 
@@ -644,8 +707,7 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
         if (sensorManager != null && sensorsRegistered) {
             try {
                 sensorManager.unregisterListener(this);
-            } catch (Throwable ignored) {
-            }
+            } catch (Throwable ignored) {}
         }
         sensorsRegistered = false;
         rawPan = 0f;
@@ -656,7 +718,6 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
     public void onSensorChanged(SensorEvent e) {
         float flip = (displayRotation == Surface.ROTATION_270) ? -1f : 1f;
         if (e.sensor.getType() == Sensor.TYPE_GYROSCOPE) {
-            // landscape: device X axis ~ screen vertical, device Y axis ~ screen horizontal
             rawPan = PARALLAX_SIGN_X * flip * e.values[0];
             rawTilt = PARALLAX_SIGN_Y * flip * e.values[1];
         } else if (e.sensor.getType() == Sensor.TYPE_ROTATION_VECTOR) {
@@ -686,11 +747,10 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
     }
 
     @Override
-    public void onAccuracyChanged(Sensor sensor, int accuracy) {
-    }
+    public void onAccuracyChanged(Sensor sensor, int accuracy) {}
 
     // =====================================================================================
-    //  Asset building (once per surface size) with safe loader + programmatic fallbacks
+    //  Asset building
     // =====================================================================================
     private void releaseBitmaps() {
         assetsReady = false;
@@ -712,7 +772,6 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
         cx = w * 0.5f;
         cy = h * 0.5f;
 
-        // ---- gun body
         Bitmap rawGun = decodeTrimmed("gun_body", 1280);
         float gunAsp = rawGun != null ? rawGun.getHeight() / (float) rawGun.getWidth() : FB_GUN_H_OVER_W;
         gw = Math.min(GUN_WIDTH_FRAC * w, GUN_MAX_HEIGHT_FRAC * h / gunAsp);
@@ -721,7 +780,6 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
         gunY = GUN_BOTTOM_FRAC * h - gh;
         gunBmp = scaleOrFallback(rawGun, Math.round(gw), Math.round(gh), 0);
 
-        // ---- magazine
         Bitmap rawMag = decodeTrimmed("gun_mag", 640);
         float magAsp = rawMag != null ? rawMag.getWidth() / (float) rawMag.getHeight() : FB_MAG_W_OVER_H;
         float mh = MAG_H * gh;
@@ -730,7 +788,6 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
         magLeft = MAG_CX * gw - magBmp.getWidth() / 2f;
         magTop = MAG_BOTTOM * gh - magBmp.getHeight();
 
-        // ---- slide
         Bitmap rawSlide = decodeTrimmed("gun_slide", 1280);
         float slAsp = rawSlide != null ? rawSlide.getHeight() / (float) rawSlide.getWidth() : FB_SLIDE_H_OVER_W;
         float slW = SLIDE_W * gw;
@@ -738,13 +795,11 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
         slideLeft = SLIDE_X * gw;
         slideTop = SLIDE_Y * gh;
 
-        // ---- muzzle flash
         Bitmap rawFlash = decodeTrimmed("muzzle_flash", 1024);
         float flAsp = rawFlash != null ? rawFlash.getHeight() / (float) rawFlash.getWidth() : FB_FLASH_H_OVER_W;
         float flW = FLASH_W * gw;
         flashBmp = scaleOrFallback(rawFlash, Math.round(flW), Math.round(flW * flAsp), 3);
 
-        // ---- on-screen controls
         fireR = 0.115f * h;
         fireCx = w * 0.915f;
         fireCy = h * 0.70f;
@@ -752,7 +807,6 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
         reloadCx = w * 0.085f;
         reloadCy = h * 0.74f;
 
-        // ---- tilted magazine swipe zone (rest pose; inverted on UI thread for exact hit-testing)
         magZoneLocal.set(MAGZONE_L * gw, MAGZONE_T * gh, MAGZONE_R * gw, MAGZONE_B * gh);
         baseGunMatrix.reset();
         baseGunMatrix.postRotate(GUN_BASE_ROT_DEG, RECOIL_PIV_X * gw, RECOIL_PIV_Y * gh);
@@ -760,7 +814,6 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
         baseGunMatrix.invert(gunInvMatrix);
         baseGunMatrix.mapRect(magZone, magZoneLocal);
 
-        // ---- damage vignette shader (created once)
         vignettePaint.setShader(new RadialGradient(cx, cy, Math.max(w, h) * 0.75f,
                 new int[]{0x00FF1010, 0x00FF1010, 0xDDFF1010}, new float[]{0f, 0.45f, 1f},
                 Shader.TileMode.CLAMP));
@@ -768,8 +821,6 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
         assetsReady = true;
     }
 
-    /** Looks up res/drawable/<name> at runtime (so a missing PNG never breaks compilation), decodes
-     *  it downsampled, and trims fully transparent borders. Returns null if missing or undecodable. */
     private Bitmap decodeTrimmed(String name, int maxDim) {
         int id = res.getIdentifier(name, "drawable", pkg);
         if (id == 0) return null;
@@ -824,14 +875,11 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
                 Bitmap scaled = Bitmap.createScaledBitmap(raw, w, h, true);
                 if (scaled != raw) raw.recycle();
                 return scaled;
-            } catch (Throwable ignored) {
-                // fall through to the fallback shape
-            }
+            } catch (Throwable ignored) {}
         }
         return makeFallback(fallbackType, w, h);
     }
 
-    /** Programmatic stand-ins used when a PNG is missing. Types: 0 gun, 1 mag, 2 slide, 3 flash. */
     private Bitmap makeFallback(int type, int w, int h) {
         Bitmap b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
         Canvas c = new Canvas(b);
@@ -839,7 +887,7 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
         Path path = new Path();
         float W = w, H = h;
         switch (type) {
-            case 0: { // gun body, muzzle at left, grip at right
+            case 0: {
                 p.setStyle(Paint.Style.FILL);
                 p.setColor(0xFF2A2F37);
                 c.drawRoundRect(new RectF(0.03f * W, 0.20f * H, 0.93f * W, 0.46f * H), 0.03f * W, 0.03f * W, p);
@@ -867,7 +915,7 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
                 p.setShader(null);
                 break;
             }
-            case 1: { // magazine
+            case 1: {
                 p.setStyle(Paint.Style.FILL);
                 p.setColor(0xFF262B33);
                 c.drawRoundRect(new RectF(0.05f * W, 0.02f * H, 0.95f * W, 0.98f * H), 0.15f * W, 0.15f * W, p);
@@ -877,7 +925,7 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
                 c.drawRect(0.25f * W, 0.03f * H, 0.75f * W, 0.07f * H, p);
                 break;
             }
-            case 2: { // slide / upper receiver
+            case 2: {
                 p.setStyle(Paint.Style.FILL);
                 p.setColor(0xFF343A44);
                 c.drawRoundRect(new RectF(0.02f * W, 0.35f * H, 0.98f * W, 0.85f * H), 0.04f * W, 0.04f * W, p);
@@ -891,7 +939,7 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
                 c.drawRect(0.10f * W, 0.55f * H, 0.80f * W, 0.60f * H, p);
                 break;
             }
-            case 3: { // muzzle flash: right-center is the origin
+            case 3: {
                 p.setStyle(Paint.Style.FILL);
                 c.save();
                 float sy = (H / 2f) / W;
@@ -932,6 +980,7 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
 
     @Override
     public boolean onTouchEvent(MotionEvent e) {
+        if (!inputEnabled) return false;
         int action = e.getActionMasked();
         int idx = e.getActionIndex();
         switch (action) {
@@ -1006,7 +1055,7 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
     }
 
     // =====================================================================================
-    //  Game logic (runs on the game thread at a fixed 60 Hz step)
+    //  Game logic
     // =====================================================================================
     private void resetGame() {
         score = 0;
@@ -1049,7 +1098,6 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
             return;
         }
 
-        // ---- sensors -> smoothed parallax
         panSmooth += (rawPan - panSmooth) * 0.25f;
         tiltSmooth += (rawTilt - tiltSmooth) * 0.25f;
         float px = sw * 0.5f;
@@ -1064,7 +1112,6 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
         swayX = -parX * 0.35f;
         swayY = -parY * 0.35f + (float) Math.sin(time * 1.7f) * 2f * density;
 
-        // ---- consume remote damage / hit-confirm hooks
         float remoteDmg = pendingRemoteDamage;
         if (remoteDmg > 0f) {
             pendingRemoteDamage = 0f;
@@ -1081,18 +1128,21 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
             addMarker(hx, hy, kill);
             if (kill) {
                 explode(hx, hy, 0.08f * sh);
-                if (sound != null) sound.play(SoundManager.EXPLODE);
+                if (sfxEnabled && sound != null) sound.play(SoundManager.EXPLODE);
                 vibrate(35);
                 addShake(13f * density);
-            } else if (sound != null) {
+            } else if (sfxEnabled && sound != null) {
                 sound.play(SoundManager.HIT);
             }
         }
 
         if (gameOver) {
             gameOverT += dt;
-            if (restartRequested && gameOverT > 0.7f) resetGame();
-            restartRequested = false;
+            if (restartRequested && gameOverT > 0.7f) {
+                restartRequested = false;
+                ShotListener l = shotListener;
+                if (l == null) resetGame();
+            }
             updateEffects(dt);
             return;
         }
@@ -1106,7 +1156,7 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
         playerHp = Math.max(0f, playerHp - dmg);
         damageFlash = 1f;
         addShake(10f * density);
-        if (sound != null) sound.play(SoundManager.DAMAGE);
+        if (sfxEnabled && sound != null) sound.play(SoundManager.DAMAGE);
         vibrate(60);
         if (playerHp <= 0f) {
             gameOver = true;
@@ -1167,17 +1217,17 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
             case MAG_IN: {
                 float t = Math.min(1f, stateT / 0.30f);
                 float inv = 1f - t;
-                magOffset = 1f - (1f - inv * inv * inv);   // ease-out cubic: 1 -> 0
+                magOffset = 1f - (1f - inv * inv * inv);
                 magAlpha = 1f;
                 magRot = 0f;
                 if (stateT >= 0.30f) {
                     magOffset = 0f;
-                    if (sound != null) sound.play(SoundManager.MAG_IN);
+                    if (sfxEnabled && sound != null) sound.play(SoundManager.MAG_IN);
                     vibrate(18);
                     addShake(3f * density);
                     gunState = GunState.SLIDE_RACK;
                     stateT = 0f;
-                    if (sound != null) sound.play(SoundManager.SLIDE);
+                    if (sfxEnabled && sound != null) sound.play(SoundManager.SLIDE);
                 }
                 break;
             }
@@ -1205,8 +1255,8 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
         magOffset = 0f;
         magAlpha = 1f;
         magRot = 0f;
-        ammo = 0;   // the spent cell leaves with its remaining charge
-        if (sound != null) sound.play(SoundManager.MAG_OUT);
+        ammo = 0;
+        if (sfxEnabled && sound != null) sound.play(SoundManager.MAG_OUT);
         vibrate(15);
         addShake(2.5f * density);
     }
@@ -1229,7 +1279,7 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
             shoot();
             triggerReleased = false;
         } else if (triggerReleased) {
-            if (sound != null) sound.play(SoundManager.EMPTY);
+            if (sfxEnabled && sound != null) sound.play(SoundManager.EMPTY);
             vibrate(8);
             fireCooldown = 0.25f;
             triggerReleased = false;
@@ -1246,7 +1296,7 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
         flashT = FLASH_TIME;
         flashScale = 0.85f + rnd.nextFloat() * 0.3f;
         addShake(5f * density);
-        if (sound != null) sound.play(SoundManager.LASER);
+        if (sfxEnabled && sound != null) sound.play(SoundManager.LASER);
         vibrate(14);
 
         buildGunMatrix();
@@ -1260,13 +1310,12 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
         float aimY = cy + (rnd.nextFloat() * 2f - 1f) * 1.5f * density;
         addTracer(muzzleX, muzzleY, aimX, aimY);
 
+        int lockColor = detectedTargetColor;
         ShotListener listener = shotListener;
         if (listener != null) {
-            listener.onShotFired(aimX / Math.max(1f, sw), aimY / Math.max(1f, sh), ammo);
+            listener.onShotFired(aimX / Math.max(1f, sw), aimY / Math.max(1f, sh), ammo, lockColor);
         }
     }
-
-    // ---------------------------------------------------------------- effects
 
     private void updateEffects(float dt) {
         damageFlash = Math.max(0f, damageFlash - dt * 1.8f);
@@ -1312,43 +1361,27 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
     private void addTracer(float x1, float y1, float x2, float y2) {
         int i = tHead;
         tHead = (tHead + 1) % MAX_TRACERS;
-        tx1[i] = x1;
-        ty1[i] = y1;
-        tx2[i] = x2;
-        ty2[i] = y2;
+        tx1[i] = x1; ty1[i] = y1; tx2[i] = x2; ty2[i] = y2;
         tlife[i] = 0.12f;
     }
 
     private void addMarker(float x, float y, boolean kill) {
         int i = mkHead;
         mkHead = (mkHead + 1) % MAX_MARKERS;
-        mkx[i] = x;
-        mky[i] = y;
-        mklife[i] = 0.35f;
-        mkKill[i] = kill;
+        mkx[i] = x; mky[i] = y; mklife[i] = 0.35f; mkKill[i] = kill;
     }
 
     private void addRing(float x, float y, float r) {
         int i = rgHead;
         rgHead = (rgHead + 1) % MAX_RINGS;
-        rgx[i] = x;
-        rgy[i] = y;
-        rgR[i] = r;
-        rglife[i] = 0.45f;
+        rgx[i] = x; rgy[i] = y; rgR[i] = r; rglife[i] = 0.45f;
     }
 
     private void emit(float x, float y, float vx, float vy, float life, float size, int color, int type) {
         int i = pHead;
         pHead = (pHead + 1) % MAX_PARTICLES;
-        ppx[i] = x;
-        ppy[i] = y;
-        pvx[i] = vx;
-        pvy[i] = vy;
-        plife[i] = life;
-        pmax[i] = life;
-        psize[i] = size;
-        pcolor[i] = color;
-        ptype[i] = (byte) type;
+        ppx[i] = x; ppy[i] = y; pvx[i] = vx; pvy[i] = vy;
+        plife[i] = life; pmax[i] = life; psize[i] = size; pcolor[i] = color; ptype[i] = (byte) type;
     }
 
     private void sparkBurst(float x, float y, int n, int color, float speed) {
@@ -1381,15 +1414,14 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
 
     @SuppressWarnings("deprecation")
     private void vibrate(int ms) {
-        if (!canVibrate || vibrator == null) return;
+        if (!vibrateEnabled || !canVibrate || vibrator == null) return;
         try {
             if (Build.VERSION.SDK_INT >= 26) {
                 vibrator.vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE));
             } else {
                 vibrator.vibrate(ms);
             }
-        } catch (Throwable ignored) {
-        }
+        } catch (Throwable ignored) {}
     }
 
     private static float clamp(float v, float lo, float hi) {
@@ -1402,7 +1434,7 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
     }
 
     // =====================================================================================
-    //  Rendering (no allocations)
+    //  Rendering (zero allocations)
     // =====================================================================================
     private void buildGunMatrix() {
         gunMatrix.reset();
@@ -1430,13 +1462,15 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
         drawMarkers(c);
         c.restore();
 
-        drawHud(c);
+        if (inputEnabled) {
+            drawHud(c);
+        }
 
         if (damageFlash > 0.01f) {
             vignettePaint.setAlpha((int) (255f * Math.min(1f, damageFlash)));
             c.drawRect(0f, 0f, sw, sh, vignettePaint);
         }
-        if (gameOver) drawGameOver(c);
+        if (gameOver && inputEnabled) drawGameOver(c);
     }
 
     private void drawTracers(Canvas c) {
@@ -1509,7 +1543,6 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
         c.save();
         c.concat(gunMatrix);
 
-        // 1) magazine (behind the body so it slides out of the grip)
         if (magAlpha > 0.02f) {
             c.save();
             float dist = magOffset * MAG_TRAVEL * gh;
@@ -1521,15 +1554,12 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
             c.restore();
         }
 
-        // 2) gun body
         c.drawBitmap(gunBmp, 0f, 0f, bmpPaint);
 
-        // 3) slide (blowback on every shot + full rack during reload)
         float off = Math.max(rackOffset, recoil * 0.45f);
         float sd = off * SLIDE_TRAVEL * gw;
         c.drawBitmap(slideBmp, slideLeft + SLIDE_AX * sd, slideTop + SLIDE_AY * sd, bmpPaint);
 
-        // 4) muzzle flash, right-center pinned to the barrel tip
         if (flashT > 0f) {
             float f = flashT / FLASH_TIME;
             c.save();
@@ -1556,8 +1586,10 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
     private void drawHud(Canvas c) {
         float u = sh / 1080f;
 
-        // ---- crosshair
-        int ccol = 0xFF00E5FF;
+        int detColor = detectedTargetColor;
+        boolean enemyLocked = detColor > 0 && ((enemyColorMask & (1 << detColor)) != 0);
+        int ccol = enemyLocked ? 0xFFFF3B30 : 0xFF00E5FF;
+
         float r1 = 0.024f * sh * (flashHitMarkT > 0f ? 1.25f : 1f);
         stroke.setColor(ccol);
         stroke.setStrokeWidth(2.5f * density);
@@ -1570,10 +1602,8 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
         fill.setColor(ccol);
         c.drawCircle(cx, cy, 2.5f * density, fill);
 
-        // Dark shadow keeps HUD text readable over bright camera feeds.
         text.setShadowLayer(4f * density, 0f, 1.5f * density, 0xCC000000);
 
-        // ---- player HP bar (top-left)
         float bx = 0.03f * sw, by = 0.05f * sh, bw = 0.22f * sw, bh = 0.03f * sh;
         text.setTextAlign(Paint.Align.LEFT);
         text.setTextSize(30f * u);
@@ -1585,13 +1615,26 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
         fill.setColor(hpF > 0.35f ? 0xFF00E5FF : 0xFFFF3B30);
         if (hpF > 0f) c.drawRoundRect(bx, by, bx + bw * hpF, by + bh, 6f, 6f, fill);
 
-        // ---- score (top-right)
+        String rt = roomHudText;
+        if (!rt.isEmpty()) {
+            text.setTextAlign(Paint.Align.CENTER);
+            text.setTextSize(30f * u);
+            text.setColor(0xFF00E5FF);
+            c.drawText(rt, sw * 0.5f, 0.072f * sh, text);
+        }
+
+        if (detColor > 0 && detColor < TARGET_LABELS.length) {
+            text.setTextAlign(Paint.Align.CENTER);
+            text.setTextSize(24f * u);
+            text.setColor(enemyLocked ? 0xFFFF3B30 : 0xCCFFFFFF);
+            c.drawText(TARGET_LABELS[detColor], sw * 0.5f, cy + r1 + 34f * u, text);
+        }
+
         text.setTextAlign(Paint.Align.RIGHT);
         text.setTextSize(38f * u);
         text.setColor(0xFFFFFFFF);
         c.drawText(scoreText, sw * 0.97f, 0.075f * sh, text);
 
-        // ---- ammo pips + count (top-right, under score)
         float pipW = 0.011f * sw, pipH = 0.03f * sh, gap = 0.004f * sw;
         float total = MAG_SIZE * (pipW + gap) - gap;
         float px0 = sw * 0.97f - total;
@@ -1605,13 +1648,11 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
         text.setColor(ammo <= 4 ? 0xFFFF3B30 : 0xFFFFFFFF);
         c.drawText(ammoText[ammo], sw * 0.97f, py0 + pipH + 34f * u, text);
 
-        // ---- gun state label
         text.setTextAlign(Paint.Align.LEFT);
         text.setTextSize(26f * u);
         text.setColor(gunState == GunState.EMPTY ? 0xFFFF3B30 : 0xDDFFFFFF);
         c.drawText(stateLabel(), bx, by + bh + 36f * u, text);
 
-        // ---- fire button
         fill.setColor(fireHeld ? 0x99FF3B30 : 0x55FF3B30);
         c.drawCircle(fireCx, fireCy, fireR, fill);
         stroke.setColor(0xFFFF6B60);
@@ -1622,7 +1663,6 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
         text.setColor(0xFFFFFFFF);
         c.drawText("FIRE", fireCx, fireCy + 12f * u, text);
 
-        // ---- reload button
         boolean pulse = gunState == GunState.EMPTY && ((int) (time * 4f) & 1) == 0;
         fill.setColor(pulse ? 0xAA00E5FF : 0x5500E5FF);
         c.drawCircle(reloadCx, reloadCy, reloadR, fill);
@@ -1632,7 +1672,6 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
         text.setTextSize(24f * u);
         c.drawText("RELOAD", reloadCx, reloadCy + 9f * u, text);
 
-        // ---- reload hint
         if (gunState == GunState.EMPTY && !gameOver) {
             text.setTextSize(40f * u);
             text.setColor(((int) (time * 3f) & 1) == 0 ? 0xFFFF3B30 : 0xFFFFFFFF);
@@ -1646,7 +1685,6 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
             c.drawText("swipe UP on the grip to insert a fresh cell", sw * 0.5f, sh * 0.62f, text);
         }
 
-        // ---- camera status
         String cs = cameraStatus;
         if (!cs.isEmpty()) {
             text.setTextAlign(Paint.Align.CENTER);
@@ -1667,14 +1705,14 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
         text.setTextAlign(Paint.Align.CENTER);
         text.setTextSize(96f * u);
         text.setColor(argb(0xFF3B30, a));
-        c.drawText("SYSTEM DOWN", sw * 0.5f, sh * 0.42f, text);
+        c.drawText("ELIMINATED", sw * 0.5f, sh * 0.42f, text);
         text.setTextSize(44f * u);
         text.setColor(argb(0xFFFFFF, a));
         c.drawText(scoreText, sw * 0.5f, sh * 0.54f, text);
         if (gameOverT > 0.7f) {
             text.setTextSize(34f * u);
             text.setColor(argb(0x00E5FF, 0.6f + 0.4f * (float) Math.sin(time * 5f)));
-            c.drawText("TAP TO RESTART", sw * 0.5f, sh * 0.66f, text);
+            c.drawText("WAITING FOR HOST RESET", sw * 0.5f, sh * 0.66f, text);
         }
         text.clearShadowLayer();
     }
