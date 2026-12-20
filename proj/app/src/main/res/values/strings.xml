@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Laser Tag AR</string>
-    <string name="perm_title">Camera access needed</string>
-    <string name="perm_body">Laser Tag AR draws the game on top of your live camera feed. Please allow camera access to play.</string>
-    <string name="perm_denied_body">Camera permission was denied. Tap Retry to ask again.</string>
-    <string name="perm_blocked_body">Camera permission is blocked. Open Settings, enable Camera for this app, then come back.</string>
+    <string name="app_name">Game Hub Demo</string>
+    <string name="perm_title">Permission needed</string>
+    <string name="perm_body">No special permission is needed for this offline UI demo.</string>
+    <string name="perm_denied_body">No special permission is needed for this offline UI demo.</string>
+    <string name="perm_blocked_body">No special permission is needed for this offline UI demo.</string>
     <string name="btn_retry">Retry</string>
     <string name="btn_settings">Open Settings</string>
 </resources>
