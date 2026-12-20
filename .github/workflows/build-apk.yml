@@ -2,7 +2,7 @@ name: Build Debug APK
 
 on:
   push:
-    branches: [ main, master, feature/menu-settings-polish ]
+    branches: [ main, master, feature/menu-settings-polish, feature/weapon-sway-foundation ]
   pull_request:
   workflow_dispatch:
 
