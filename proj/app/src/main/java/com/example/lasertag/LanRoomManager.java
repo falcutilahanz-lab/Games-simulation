@@ -68,13 +68,19 @@ public final class LanRoomManager {
         public final int id;
         public final String name;
         public final int colorId;
+        public int teamId;
         public int hp;
         public int score;
 
         public PlayerInfo(int id, String name, int colorId, int hp, int score) {
+            this(id, name, colorId, COLOR_CYAN, hp, score);
+        }
+
+        public PlayerInfo(int id, String name, int colorId, int teamId, int hp, int score) {
             this.id = id;
             this.name = name;
             this.colorId = colorId;
+            this.teamId = teamId;
             this.hp = hp;
             this.score = score;
         }
@@ -198,6 +204,28 @@ public final class LanRoomManager {
         broadcastToAll("TEAMCOLOR|" + colorId);
         main.post(() -> listener.onTeamColorChanged(colorId));
     }
+
+    /** Host-only team assignment. Team IDs are separate from player detection colors. */
+    public void assignPlayerTeam(int playerId, int teamId) {
+        if (!isHost || !active) return;
+        if (!isValidTeam(teamId)) return;
+        boolean changed = false;
+        synchronized (hostPlayers) {
+            for (PlayerInfo p : hostPlayers) {
+                if (p.id == playerId) {
+                    p.teamId = teamId;
+                    changed = true;
+                    break;
+                }
+            }
+        }
+        if (changed) broadcastRoster();
+    }
+
+    private static boolean isValidTeam(int teamId) {
+        return teamId == COLOR_RED || teamId == COLOR_GREEN
+                || teamId == COLOR_CYAN || teamId == COLOR_YELLOW;
+    }
     public void setRequireColorMatch(boolean req) { requireColorMatch = req; }
 
     /** Bitmask of living enemy colors (bit 1<<colorId). */
@@ -213,6 +241,16 @@ public final class LanRoomManager {
 
     public synchronized int getPlayerCount() {
         return cachedPlayers.size();
+    }
+
+    public List<PlayerInfo> getPlayersSnapshot() {
+        synchronized (cachedPlayers) {
+            List<PlayerInfo> snapshot = new ArrayList<>();
+            for (PlayerInfo p : cachedPlayers) {
+                snapshot.add(new PlayerInfo(p.id, p.name, p.colorId, p.teamId, p.hp, p.score));
+            }
+            return snapshot;
+        }
     }
 
     // =====================================================================================
@@ -449,7 +487,8 @@ public final class LanRoomManager {
                   .append(p.name).append(',')
                   .append(p.colorId).append(',')
                   .append(p.hp).append(',')
-                  .append(p.score);
+                  .append(p.score).append(',')
+                  .append(p.teamId);
             }
         }
         broadcastToAll(sb.toString());
@@ -466,7 +505,7 @@ public final class LanRoomManager {
             cachedPlayers.clear();
             synchronized (hostPlayers) {
                 for (PlayerInfo p : hostPlayers) {
-                    cachedPlayers.add(new PlayerInfo(p.id, p.name, p.colorId, p.hp, p.score));
+                    cachedPlayers.add(new PlayerInfo(p.id, p.name, p.colorId, p.teamId, p.hp, p.score));
                 }
             }
         }
@@ -616,10 +655,13 @@ public final class LanRoomManager {
             for (String e : entries) {
                 String[] f = e.split(",");
                 if (f.length >= 5) {
+                    int team = f.length >= 6 ? parseIntSafe(f[5], COLOR_CYAN) : COLOR_CYAN;
+                    if (!isValidTeam(team)) team = COLOR_CYAN;
                     cachedPlayers.add(new PlayerInfo(
                             parseIntSafe(f[0], -1),
                             f[1],
                             parseIntSafe(f[2], COLOR_NONE),
+                            team,
                             parseIntSafe(f[3], MAX_HP),
                             parseIntSafe(f[4], 0)
                     ));
