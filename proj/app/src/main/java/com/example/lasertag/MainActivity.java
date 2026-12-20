@@ -10,10 +10,12 @@ import android.provider.Settings;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.TextView;
 
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.camera.view.PreviewView;
 import androidx.core.app.ActivityCompat;
@@ -22,13 +24,14 @@ import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 
+import java.util.List;
 import java.util.Map;
 
 /**
- * Hosts the live camera preview and the Canvas game overlay.
- * Handles immersive fullscreen and runtime CAMERA / VIBRATE permissions with a retry UI.
+ * Hosts the live camera preview, Canvas game overlay, and zero-dependency local Wi-Fi/hotspot
+ * 4-letter room lobby.
  */
-public class MainActivity extends AppCompatActivity {
+public class MainActivity extends AppCompatActivity implements LanRoomManager.Listener {
 
     private PreviewView previewView;
     private LaserGameView gameView;
@@ -37,8 +40,34 @@ public class MainActivity extends AppCompatActivity {
     private Button btnRetry;
     private Button btnSettings;
 
+    // Lobby UI
+    private View lobbyPanel;
+    private View menuGroup;
+    private View joinGroup;
+    private View roomGroup;
+    private View settingsGroup;
+    private Button btnToggleHitMode;
+    private Button btnToggleDamage;
+    private Button btnToggleSfx;
+    private Button btnToggleVib;
+    private TextView tvLobbyStatus;
+    private TextView tvRoomCode;
+    private TextView tvRoomPlayers;
+    private EditText etPlayerName;
+    private EditText etRoomCode;
+    private EditText etHostIp;
+    private Button btnStartMatch;
+    private Button btnLeaveMatch;
+
+    private LanRoomManager roomManager;
     private boolean cameraAttached = false;
     private boolean askedOnce = false;
+    private boolean inMatch = false;
+    private boolean sfxEnabled = true;
+    private boolean vibrateEnabled = true;
+    private boolean requireColorMatch = true;
+    private int shotDamage = 25;
+    private AlertDialog pauseDialog;
 
     private final ActivityResultLauncher<String[]> permissionLauncher =
             registerForActivityResult(new ActivityResultContracts.RequestMultiplePermissions(),
@@ -66,6 +95,32 @@ public class MainActivity extends AppCompatActivity {
         btnRetry = findViewById(R.id.btnRetry);
         btnSettings = findViewById(R.id.btnSettings);
 
+        lobbyPanel = findViewById(R.id.lobbyPanel);
+        menuGroup = findViewById(R.id.menuGroup);
+        joinGroup = findViewById(R.id.joinGroup);
+        roomGroup = findViewById(R.id.roomGroup);
+        settingsGroup = findViewById(R.id.settingsGroup);
+        btnToggleHitMode = findViewById(R.id.btnToggleHitMode);
+        btnToggleDamage = findViewById(R.id.btnToggleDamage);
+        btnToggleSfx = findViewById(R.id.btnToggleSfx);
+        btnToggleVib = findViewById(R.id.btnToggleVib);
+        tvLobbyStatus = findViewById(R.id.tvLobbyStatus);
+        tvRoomCode = findViewById(R.id.tvRoomCode);
+        tvRoomPlayers = findViewById(R.id.tvRoomPlayers);
+        etPlayerName = findViewById(R.id.etPlayerName);
+        etRoomCode = findViewById(R.id.etRoomCode);
+        etHostIp = findViewById(R.id.etHostIp);
+        btnStartMatch = findViewById(R.id.btnStartMatch);
+        btnLeaveMatch = findViewById(R.id.btnLeaveMatch);
+
+        roomManager = new LanRoomManager(this);
+        loadSavedSettings();
+        gameView.setShotListener((normAimX, normAimY, ammoRemaining, detectedColor) -> {
+            if (roomManager != null && roomManager.isActive()) {
+                roomManager.sendShot(detectedColor);
+            }
+        });
+
         btnRetry.setOnClickListener(v -> requestPermissions());
         btnSettings.setOnClickListener(v -> {
             Intent i = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
@@ -74,12 +129,142 @@ public class MainActivity extends AppCompatActivity {
             startActivity(i);
         });
 
+        findViewById(R.id.btnHostRoom).setOnClickListener(v -> {
+            showRoomGroup(true);
+            roomManager.hostRoom(getNameInput());
+        });
+
+        findViewById(R.id.btnOpenJoin).setOnClickListener(v -> {
+            menuGroup.setVisibility(View.GONE);
+            joinGroup.setVisibility(View.VISIBLE);
+            roomGroup.setVisibility(View.GONE);
+            settingsGroup.setVisibility(View.GONE);
+            tvLobbyStatus.setText("Enter the 4-letter code from the host phone");
+        });
+
+        findViewById(R.id.btnJoinBack).setOnClickListener(v -> showMenuGroup());
+
+        findViewById(R.id.btnConnect).setOnClickListener(v -> {
+            roomManager.joinRoom(
+                    etRoomCode.getText().toString(),
+                    getNameInput(),
+                    etHostIp.getText().toString()
+            );
+        });
+
+        findViewById(R.id.btnPractice).setOnClickListener(v -> {
+            roomManager.close();
+            gameView.setEnemyColorMask(0);
+            gameView.setRoomHudText("PRACTICE");
+            enterMatch();
+        });
+
+        findViewById(R.id.btnSettingsOpen).setOnClickListener(v -> {
+            menuGroup.setVisibility(View.GONE);
+            joinGroup.setVisibility(View.GONE);
+            roomGroup.setVisibility(View.GONE);
+            settingsGroup.setVisibility(View.VISIBLE);
+            tvLobbyStatus.setText("Choose hit detection & match options");
+        });
+
+        findViewById(R.id.btnSettingsBack).setOnClickListener(v -> showMenuGroup());
+
+        btnToggleHitMode.setOnClickListener(v -> {
+            requireColorMatch = !requireColorMatch;
+            roomManager.setRequireColorMatch(requireColorMatch);
+            btnToggleHitMode.setText(requireColorMatch ? "HIT: COLOR BADGE" : "HIT: FREE TEST");
+            saveSettings();
+        });
+
+        btnToggleDamage.setOnClickListener(v -> {
+            if (shotDamage == 25) shotDamage = 50;
+            else if (shotDamage == 50) shotDamage = 20;
+            else shotDamage = 25;
+            roomManager.setShotDamage(shotDamage);
+            btnToggleDamage.setText("DMG: " + shotDamage);
+            saveSettings();
+        });
+
+        btnToggleSfx.setOnClickListener(v -> {
+            sfxEnabled = !sfxEnabled;
+            gameView.setSfxEnabled(sfxEnabled);
+            btnToggleSfx.setText(sfxEnabled ? "SFX: ON" : "SFX: OFF");
+            saveSettings();
+        });
+
+        btnToggleVib.setOnClickListener(v -> {
+            vibrateEnabled = !vibrateEnabled;
+            gameView.setVibrateEnabled(vibrateEnabled);
+            btnToggleVib.setText(vibrateEnabled ? "VIBRATE: ON" : "VIBRATE: OFF");
+            saveSettings();
+        });
+
+        btnStartMatch.setOnClickListener(v -> roomManager.startMatchAsHost());
+
+        findViewById(R.id.btnLeaveRoom).setOnClickListener(v -> {
+            roomManager.close();
+            showMenuGroup();
+        });
+
+        btnLeaveMatch.setOnClickListener(v -> showPauseMenu());
+
         enterImmersive();
         if (hasCamera()) {
-            startGame();
+            startCameraAndLobby();
         } else {
             requestPermissions();
         }
+    }
+
+    private void loadSavedSettings() {
+        android.content.SharedPreferences prefs = getSharedPreferences("game_settings", MODE_PRIVATE);
+        requireColorMatch = prefs.getBoolean("require_color_match", true);
+        shotDamage = prefs.getInt("shot_damage", 25);
+        if (shotDamage != 20 && shotDamage != 25 && shotDamage != 50) shotDamage = 25;
+        sfxEnabled = prefs.getBoolean("sfx_enabled", true);
+        vibrateEnabled = prefs.getBoolean("vibrate_enabled", true);
+
+        roomManager.setRequireColorMatch(requireColorMatch);
+        roomManager.setShotDamage(shotDamage);
+        gameView.setSfxEnabled(sfxEnabled);
+        gameView.setVibrateEnabled(vibrateEnabled);
+        btnToggleHitMode.setText(requireColorMatch ? "HIT: COLOR BADGE" : "HIT: FREE TEST");
+        btnToggleDamage.setText("DMG: " + shotDamage);
+        btnToggleSfx.setText(sfxEnabled ? "SFX: ON" : "SFX: OFF");
+        btnToggleVib.setText(vibrateEnabled ? "VIBRATE: ON" : "VIBRATE: OFF");
+    }
+
+    private void saveSettings() {
+        getSharedPreferences("game_settings", MODE_PRIVATE).edit()
+                .putBoolean("require_color_match", requireColorMatch)
+                .putInt("shot_damage", shotDamage)
+                .putBoolean("sfx_enabled", sfxEnabled)
+                .putBoolean("vibrate_enabled", vibrateEnabled)
+                .apply();
+    }
+
+    private void showPauseMenu() {
+        if (!inMatch || (pauseDialog != null && pauseDialog.isShowing())) return;
+        gameView.setInputEnabled(false);
+        pauseDialog = new AlertDialog.Builder(this)
+                .setTitle("Game Paused")
+                .setMessage("Your controls are paused. Other players may continue until you leave the match.")
+                .setCancelable(false)
+                .setPositiveButton("RESUME", (dialog, which) -> {
+                    gameView.setInputEnabled(true);
+                    pauseDialog = null;
+                })
+                .setNegativeButton("LEAVE MATCH", (dialog, which) -> {
+                    pauseDialog = null;
+                    leaveMatchToLobby();
+                })
+                .create();
+        pauseDialog.show();
+    }
+
+    private String getNameInput() {
+        String s = etPlayerName.getText().toString().trim();
+        return s.isEmpty() ? "PLAYER" : s;
     }
 
     private boolean hasCamera() {
@@ -93,9 +278,8 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void onPermissionResult(Map<String, Boolean> result) {
-        // VIBRATE is a normal (install-time) permission; it is optional for gameplay anyway.
         if (hasCamera()) {
-            startGame();
+            startCameraAndLobby();
         } else {
             showPermissionDenied();
         }
@@ -103,6 +287,8 @@ public class MainActivity extends AppCompatActivity {
 
     private void showPermissionDenied() {
         gameView.setVisibility(View.GONE);
+        lobbyPanel.setVisibility(View.GONE);
+        btnLeaveMatch.setVisibility(View.GONE);
         permissionPanel.setVisibility(View.VISIBLE);
         boolean canAskAgain = ActivityCompat.shouldShowRequestPermissionRationale(
                 this, Manifest.permission.CAMERA);
@@ -117,15 +303,148 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    private void startGame() {
+    private void startCameraAndLobby() {
         permissionPanel.setVisibility(View.GONE);
-        gameView.setVisibility(View.VISIBLE);
         if (!cameraAttached) {
             cameraAttached = true;
             gameView.attachCamera(this, previewView);
         }
+        if (!inMatch) {
+            gameView.setInputEnabled(false);
+            gameView.setVisibility(View.GONE);
+            lobbyPanel.setVisibility(View.VISIBLE);
+            btnLeaveMatch.setVisibility(View.GONE);
+            showMenuGroup();
+        } else {
+            gameView.setVisibility(View.VISIBLE);
+        }
     }
 
+    private void showMenuGroup() {
+        menuGroup.setVisibility(View.VISIBLE);
+        joinGroup.setVisibility(View.GONE);
+        roomGroup.setVisibility(View.GONE);
+        settingsGroup.setVisibility(View.GONE);
+        tvLobbyStatus.setText(R.string.lobby_subtitle);
+    }
+
+    private void showRoomGroup(boolean isHost) {
+        menuGroup.setVisibility(View.GONE);
+        joinGroup.setVisibility(View.GONE);
+        settingsGroup.setVisibility(View.GONE);
+        roomGroup.setVisibility(View.VISIBLE);
+        btnStartMatch.setVisibility(isHost ? View.VISIBLE : View.GONE);
+    }
+
+    private void enterMatch() {
+        inMatch = true;
+        lobbyPanel.setVisibility(View.GONE);
+        btnLeaveMatch.setText("PAUSE");
+        btnLeaveMatch.setVisibility(View.VISIBLE);
+        gameView.setVisibility(View.VISIBLE);
+        gameView.requestMatchReset();
+        gameView.setInputEnabled(true);
+    }
+
+    // =====================================================================================
+    //  LanRoomManager.Listener (called on main thread)
+    // =====================================================================================
+    @Override
+    public void onLobbyUpdated(String roomCode, String localIp, boolean isHost, int localId,
+                               List<LanRoomManager.PlayerInfo> players) {
+        showRoomGroup(isHost);
+        tvRoomCode.setText(localIp != null && !localIp.isEmpty() ? "CODE " + roomCode + "  (" + localIp + ")" : "CODE " + roomCode);
+
+        StringBuilder sb = new StringBuilder();
+        for (LanRoomManager.PlayerInfo p : players) {
+            if (sb.length() > 0) sb.append('\n');
+            sb.append(p.name)
+              .append("  [").append(LanRoomManager.colorName(p.colorId)).append("]")
+              .append("  HP:").append(p.hp)
+              .append("  PTS:").append(p.score);
+            if (p.id == localId) sb.append("  (YOU)");
+        }
+        tvRoomPlayers.setText(sb.toString());
+
+        gameView.setEnemyColorMask(roomManager.getEnemyColorMask());
+        gameView.setRoomHudText("ROOM " + roomCode + " · " + players.size() + "P");
+    }
+
+    @Override
+    public void onStatus(String message) {
+        tvLobbyStatus.setText(message);
+    }
+
+    @Override
+    public void onMatchStarted() {
+        enterMatch();
+    }
+
+    @Override
+    public void onDamageTaken(int amount, int newHp) {
+        gameView.applyRemoteDamage(amount);
+        gameView.setRemoteHp(newHp);
+    }
+
+    @Override
+    public void onShotResult(boolean hit, boolean killed, int myScore) {
+        gameView.setRemoteScore(myScore);
+        if (hit) {
+            gameView.onRemoteHitConfirmed(0.5f, 0.5f, killed);
+        }
+    }
+
+    @Override
+    public void onMatchReset() {
+        gameView.requestMatchReset();
+    }
+
+    private void leaveMatchToLobby() {
+        inMatch = false;
+        if (pauseDialog != null) {
+            pauseDialog.dismiss();
+            pauseDialog = null;
+        }
+        roomManager.close();
+        gameView.setEnemyColorMask(0);
+        gameView.setRoomHudText("");
+        gameView.setInputEnabled(false);
+        gameView.setVisibility(View.GONE);
+        btnLeaveMatch.setVisibility(View.GONE);
+        showMenuGroup();
+        lobbyPanel.setVisibility(View.VISIBLE);
+    }
+
+    @Override
+    public void onDisconnected(String reason) {
+        inMatch = false;
+        if (pauseDialog != null) {
+            pauseDialog.dismiss();
+            pauseDialog = null;
+        }
+        gameView.setEnemyColorMask(0);
+        gameView.setRoomHudText("");
+        gameView.setInputEnabled(false);
+        gameView.setVisibility(View.GONE);
+        btnLeaveMatch.setVisibility(View.GONE);
+        lobbyPanel.setVisibility(View.VISIBLE);
+        showMenuGroup();
+        tvLobbyStatus.setText(reason);
+    }
+
+    @SuppressWarnings("deprecation")
+    @Override
+    public void onBackPressed() {
+        if (inMatch) {
+            showPauseMenu();
+        } else {
+            super.onBackPressed();
+        }
+    }
+
+    // =====================================================================================
+    //  Immersive fullscreen & lifecycle
+    // =====================================================================================
     private void enterImmersive() {
         WindowInsetsControllerCompat c =
                 WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
@@ -145,8 +464,8 @@ public class MainActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
         enterImmersive();
-        if (hasCamera()) {
-            if (permissionPanel.getVisibility() == View.VISIBLE) startGame();
+        if (hasCamera() && permissionPanel.getVisibility() == View.VISIBLE) {
+            startCameraAndLobby();
         }
         gameView.onHostResume();
     }
@@ -159,6 +478,10 @@ public class MainActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
+        if (roomManager != null) {
+            roomManager.release();
+            roomManager = null;
+        }
         gameView.onHostDestroy();
         super.onDestroy();
     }
