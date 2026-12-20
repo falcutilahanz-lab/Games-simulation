@@ -224,10 +224,7 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
         btnTeamColor.setOnClickListener(v -> {
             if (roomManager == null || !roomManager.isHost()) return;
             int current = roomManager.getTeamColorId();
-            int next = current == LanRoomManager.COLOR_CYAN ? LanRoomManager.COLOR_RED
-                    : current == LanRoomManager.COLOR_RED ? LanRoomManager.COLOR_GREEN
-                    : current == LanRoomManager.COLOR_GREEN ? LanRoomManager.COLOR_YELLOW
-                    : LanRoomManager.COLOR_CYAN;
+            int next = current >= LanRoomManager.TEAM_WHITE ? LanRoomManager.COLOR_RED : current + 1;
             roomManager.setTeamColor(next);
         });
 
@@ -435,16 +432,21 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
         String[] playerNames = new String[roster.size()];
         for (int i = 0; i < roster.size(); i++) {
             LanRoomManager.PlayerInfo p = roster.get(i);
-            playerNames[i] = p.name + " — " + LanRoomManager.colorName(p.teamId) + " TEAM";
+            playerNames[i] = LanRoomManager.colorSymbol(p.teamId) + "  " + p.name + " — " + LanRoomManager.colorName(p.teamId) + " TEAM";
         }
         new AlertDialog.Builder(this)
                 .setTitle("Choose a player")
                 .setItems(playerNames, (dialog, which) -> {
                     LanRoomManager.PlayerInfo selected = roster.get(which);
-                    String[] teams = {"Red Team", "Green Team", "Cyan Team", "Yellow Team"};
+                    String[] teams = {
+                            "🔴 Red Team", "🟢 Green Team", "🔵 Cyan Team", "🟡 Yellow Team",
+                            "🟣 Purple Team", "🟠 Orange Team", "🩷 Pink Team", "⚪ White Team"
+                    };
                     int[] teamIds = {
                             LanRoomManager.COLOR_RED, LanRoomManager.COLOR_GREEN,
-                            LanRoomManager.COLOR_CYAN, LanRoomManager.COLOR_YELLOW
+                            LanRoomManager.COLOR_CYAN, LanRoomManager.COLOR_YELLOW,
+                            LanRoomManager.TEAM_PURPLE, LanRoomManager.TEAM_ORANGE,
+                            LanRoomManager.TEAM_PINK, LanRoomManager.TEAM_WHITE
                     };
                     new AlertDialog.Builder(this)
                             .setTitle("Assign " + selected.name + " to")
@@ -469,7 +471,7 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
             if (sb.length() > 0) sb.append('\n');
             sb.append(p.name)
               .append("  [").append(LanRoomManager.colorName(p.colorId)).append("]")
-              .append("  ").append(LanRoomManager.colorName(p.teamId)).append(" TEAM")
+              .append("  ").append(LanRoomManager.teamLabel(p.teamId)).append(" TEAM")
               .append("  HP:").append(p.hp)
               .append("  PTS:").append(p.score);
             if (p.id == localId) sb.append("  (YOU)");
@@ -484,7 +486,7 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
             gameView.setRoomHudText("ROOM " + roomCode + " · " + players.size() + "P · TEAM " + LanRoomManager.colorName(roomManager.getTeamColorId()));
         }
         btnRestartMatch.setVisibility(inMatch && isHost ? View.VISIBLE : View.GONE);
-        btnTeamColor.setText("TEAM COLOR: " + LanRoomManager.colorName(roomManager.getTeamColorId()));
+        btnTeamColor.setText("TEAM COLOR: " + LanRoomManager.teamLabel(roomManager.getTeamColorId()));
         btnTeamColor.setEnabled(isHost);
     }
 
@@ -555,7 +557,7 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
 
     @Override
     public void onTeamColorChanged(int colorId) {
-        btnTeamColor.setText("TEAM COLOR: " + LanRoomManager.colorName(colorId));
+        btnTeamColor.setText("TEAM COLOR: " + LanRoomManager.teamLabel(colorId));
         gameView.setRoomHudText(inMatch ? roomManager.getScoreboardText()
                 : "ROOM " + roomManager.getRoomCode() + " · TEAM " + LanRoomManager.colorName(colorId));
     }
