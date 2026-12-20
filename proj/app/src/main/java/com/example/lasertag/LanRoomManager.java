@@ -308,7 +308,7 @@ public final class LanRoomManager {
         for (int team = 1; team <= TEAM_WHITE; team++) {
             if (!present[team]) continue;
             if (!first) out.append(" | ");
-            out.append(colorName(team)).append(" ").append(scores[team]);
+            out.append(teamLabel(team)).append(" ").append(scores[team]);
             first = false;
         }
         out.append("  · SERIES ");
@@ -316,7 +316,7 @@ public final class LanRoomManager {
         for (int team = 1; team <= TEAM_WHITE; team++) {
             if (teamRoundWins[team] <= 0) continue;
             if (!first) out.append(" ");
-            out.append(colorName(team)).append(" ").append(teamRoundWins[team]);
+            out.append(teamLabel(team)).append(" ").append(teamRoundWins[team]);
             first = false;
         }
         if (first) out.append("0");
@@ -520,7 +520,7 @@ public final class LanRoomManager {
     private String roundResultText(int winnerTeam, boolean finalMatch) {
         StringBuilder out = new StringBuilder(finalMatch ? "MATCH COMPLETE" : "ROUND " + currentRound + " COMPLETE");
         out.append(" · ");
-        out.append(isValidTeam(winnerTeam) ? colorName(winnerTeam) + " TEAM WINS" : "DRAW");
+        out.append(isValidTeam(winnerTeam) ? teamLabel(winnerTeam) + " TEAM WINS" : "DRAW");
         out.append("\nSeries: ");
         boolean first = true;
         for (int team = 1; team <= TEAM_WHITE; team++) {
