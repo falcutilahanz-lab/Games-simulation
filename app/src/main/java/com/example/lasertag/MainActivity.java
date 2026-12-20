@@ -418,6 +418,10 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
     @Override
     public void onDisconnected(String reason) {
         inMatch = false;
+        if (pauseDialog != null) {
+            pauseDialog.dismiss();
+            pauseDialog = null;
+        }
         gameView.setEnemyColorMask(0);
         gameView.setRoomHudText("");
         gameView.setInputEnabled(false);
