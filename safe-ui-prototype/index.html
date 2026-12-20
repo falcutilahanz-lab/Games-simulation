@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#101b2c">
+<title>Game Hub — UI Prototype</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1220;--panel:#121e31;--panel2:#192840;--line:#2b3c55;--text:#eef4ff;--muted:#9fb0c8;--accent:#61d6b3;--blue:#7da9ff}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at 15% 0%,#1c3450 0,transparent 38%),var(--bg);color:var(--text);font:15px/1.5 system-ui,-apple-system,Segoe UI,sans-serif;min-height:100vh}
+button,input,select{font:inherit}button{cursor:pointer;border:0;border-radius:12px;padding:11px 16px;font-weight:700;background:var(--accent);color:#082018}button.secondary{background:#263953;color:var(--text);border:1px solid var(--line)}button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+.shell{max-width:1040px;margin:auto;padding:28px 18px 50px}.top{display:flex;justify-content:space-between;align-items:center;gap:16px;margin-bottom:28px}.brand{display:flex;align-items:center;gap:12px}.mark{width:44px;height:44px;border-radius:14px;background:linear-gradient(135deg,var(--accent),var(--blue));display:grid;place-items:center;color:#0a1a24;font-weight:900;font-size:20px}.brand h1{font-size:20px;margin:0}.brand p{margin:2px 0 0;color:var(--muted);font-size:12px}.pill{border:1px solid var(--line);border-radius:99px;padding:7px 12px;color:var(--muted);font-size:12px}
+.hero{margin-bottom:22px}.eyebrow{color:var(--accent);font-size:12px;font-weight:800;letter-spacing:.14em;text-transform:uppercase}.hero h2{font-size:clamp(28px,5vw,42px);line-height:1.08;margin:8px 0}.hero p{color:var(--muted);max-width:620px;margin:0}
+.tabs{display:flex;gap:8px;flex-wrap:wrap;margin:22px 0}.tab{background:transparent;color:var(--muted);border:1px solid var(--line)}.tab.active{background:var(--panel2);color:var(--text);border-color:#55718e}
+.grid{display:grid;grid-template-columns:1.15fr .85fr;gap:16px}.card{background:linear-gradient(180deg,var(--panel),#101a2a);border:1px solid var(--line);border-radius:20px;padding:22px;box-shadow:0 18px 45px #0003}.card h3{margin:0 0 6px;font-size:19px}.sub{margin:0 0 18px;color:var(--muted);font-size:13px}.actions{display:flex;gap:10px;flex-wrap:wrap}.field{display:grid;gap:7px;margin:14px 0}.field label{font-size:13px;color:#c7d4e6}.field input,.field select{width:100%;background:#0b1524;color:var(--text);border:1px solid var(--line);border-radius:10px;padding:12px}.room-code{font-size:28px;letter-spacing:.2em;font-weight:850;color:var(--accent);background:#0b1524;border:1px dashed #47627e;border-radius:12px;padding:14px;text-align:center;margin:14px 0}.players{display:grid;gap:9px;margin:14px 0}.player{display:flex;align-items:center;justify-content:space-between;background:#0d1929;border:1px solid #263951;border-radius:11px;padding:10px 12px}.status{font-size:11px;color:var(--accent)}.setting{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px 0;border-bottom:1px solid var(--line)}.setting:last-child{border:0}.setting small{display:block;color:var(--muted);margin-top:3px}.switch{width:46px;height:26px;accent-color:var(--accent)}.notice{border:1px solid #4b6380;background:#172940;color:#c8d8ef;border-radius:12px;padding:12px 14px;font-size:12px;margin-top:16px}.hidden{display:none}.footer{text-align:center;color:#72859e;font-size:12px;margin-top:22px}
+@media(max-width:720px){.grid{grid-template-columns:1fr}.top{align-items:flex-start}.pill{display:none}.card{padding:18px}}
+</style>
+</head>
+<body>
+<main class="shell">
+<header class="top"><div class="brand"><div class="mark">GH</div><div><h1>Game Hub</h1><p>Simple menu & room UI concept</p></div></div><span class="pill">UI PROTOTYPE · OFFLINE DEMO</span></header>
+<section class="hero"><div class="eyebrow">Welcome back</div><h2>Play together.<br>Keep it simple.</h2><p>A clean sample interface for a casual multiplayer game. Room actions are demonstrations only; no device connection or online service is used.</p></section>
+<nav class="tabs" aria-label="Main sections"><button class="tab active" data-tab="lobby">Lobby</button><button class="tab" data-tab="room">Room</button><button class="tab" data-tab="settings">Settings</button></nav>
+<section id="lobby" class="grid">
+<article class="card"><h3>Find your next session</h3><p class="sub">Create a sample room or enter a room code.</p><div class="actions"><button id="create">Create demo room</button><button class="secondary" id="go-room">Join with code</button></div><div class="field"><label for="join-code">Room code</label><input id="join-code" maxlength="6" placeholder="e.g. A7K2Q" autocomplete="off"></div><div class="notice" id="lobby-note" role="status">This is a front-end preview. Room creation and joining are simulated.</div></article>
+<article class="card"><h3>Quick tips</h3><p class="sub">A few helpful reminders for a smooth session.</p><div class="players"><div class="player"><span>Check your connection</span><span class="status">TIP 01</span></div><div class="player"><span>Agree on a room code</span><span class="status">TIP 02</span></div><div class="player"><span>Adjust audio before joining</span><span class="status">TIP 03</span></div></div></article>
+</section>
+<section id="room" class="grid hidden">
+<article class="card"><h3>Demo room</h3><p class="sub">Share this sample code with your friends.</p><div class="room-code" id="room-code">A7K2Q</div><div class="actions"><button id="copy">Copy room code</button><button class="secondary" id="leave">Leave room</button></div><div class="notice" id="room-note" role="status">Demo room only — this does not connect to another phone.</div></article>
+<article class="card"><h3>Players <span class="status">· LOCAL PREVIEW</span></h3><div class="players"><div class="player"><span>You</span><span class="status">HOST</span></div><div class="player"><span>Waiting for a friend</span><span style="color:var(--muted)">—</span></div></div><p class="sub">Player slots are placeholders for the interface design.</p></article>
+</section>
+<section id="settings" class="grid hidden">
+<article class="card"><h3>Game settings</h3><p class="sub">Choose comfortable settings for your session.</p>
+<div class="setting"><div><strong>Music</strong><small>Background music</small></div><input class="switch" type="checkbox" checked aria-label="Music on"></div>
+<div class="setting"><div><strong>Sound effects</strong><small>Menu and game sounds</small></div><input class="switch" type="checkbox" checked aria-label="Sound effects on"></div>
+<div class="setting"><div><strong>Vibration</strong><small>Haptic feedback</small></div><input class="switch" type="checkbox" aria-label="Vibration off"></div>
+<div class="field"><label for="quality">Visual quality</label><select id="quality"><option>Balanced</option><option>Power saving</option><option>High quality</option></select></div>
+<div class="field"><label for="name">Display name</label><input id="name" maxlength="18" value="Player One"></div>
+<div class="actions"><button id="save">Save preferences</button><button class="secondary" id="reset">Reset</button></div><p id="save-note" class="sub" role="status" style="margin:12px 0 0"></p>
+</article>
+<article class="card"><h3>About this prototype</h3><p class="sub">This sample focuses on navigation, settings, and a friendly room layout.</p><div class="notice">It contains no combat features, network discovery, or real multiplayer connection. It is a visual UI starting point, not a replacement APK.</div></article>
+</section>
+<p class="footer">Game Hub UI Prototype · Responsive layout · No account or network required</p>
+</main>
+<script>
+const tabs=[...document.querySelectorAll('.tab')];function showTab(id){tabs.forEach(b=>b.classList.toggle('active',b.dataset.tab===id));['lobby','room','settings'].forEach(x=>document.getElementById(x).classList.toggle('hidden',x!==id));}
+tabs.forEach(b=>b.addEventListener('click',()=>showTab(b.dataset.tab)));
+const code=()=>Array.from({length:5},()=> 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[Math.floor(Math.random()*32)]).join('');
+document.getElementById('create').onclick=()=>{document.getElementById('room-code').textContent=code();document.getElementById('lobby-note').textContent='Demo room created locally. No other device is connected.';showTab('room')};
+document.getElementById('go-room').onclick=()=>{const v=document.getElementById('join-code').value.trim().toUpperCase();if(v.length<4){document.getElementById('lobby-note').textContent='Please enter a sample code with at least 4 characters.';return}document.getElementById('room-code').textContent=v;document.getElementById('room-note').textContent='Preview opened for code '+v+'. This is not a real connection.';showTab('room')};
+document.getElementById('copy').onclick=async()=>{const t=document.getElementById('room-code').textContent;try{await navigator.clipboard.writeText(t);document.getElementById('room-note').textContent='Room code copied.'}catch{document.getElementById('room-note').textContent='Room code: '+t}};
+document.getElementById('leave').onclick=()=>showTab('lobby');
+document.getElementById('save').onclick=()=>document.getElementById('save-note').textContent='Preferences saved for this preview.';
+document.getElementById('reset').onclick=()=>{document.querySelectorAll('.switch').forEach((x,i)=>x.checked=i<2);document.getElementById('quality').selectedIndex=0;document.getElementById('name').value='Player One';document.getElementById('save-note').textContent='Settings reset.'};
+</script>
+</body></html>
