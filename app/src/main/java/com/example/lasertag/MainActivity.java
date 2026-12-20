@@ -15,6 +15,7 @@ import android.widget.TextView;
 
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.camera.view.PreviewView;
 import androidx.core.app.ActivityCompat;
@@ -66,6 +67,7 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
     private boolean vibrateEnabled = true;
     private boolean requireColorMatch = true;
     private int shotDamage = 25;
+    private AlertDialog pauseDialog;
 
     private final ActivityResultLauncher<String[]> permissionLauncher =
             registerForActivityResult(new ActivityResultContracts.RequestMultiplePermissions(),
@@ -112,6 +114,7 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
         btnLeaveMatch = findViewById(R.id.btnLeaveMatch);
 
         roomManager = new LanRoomManager(this);
+        loadSavedSettings();
         gameView.setShotListener((normAimX, normAimY, ammoRemaining, detectedColor) -> {
             if (roomManager != null && roomManager.isActive()) {
                 roomManager.sendShot(detectedColor);
@@ -170,6 +173,7 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
             requireColorMatch = !requireColorMatch;
             roomManager.setRequireColorMatch(requireColorMatch);
             btnToggleHitMode.setText(requireColorMatch ? "HIT: COLOR BADGE" : "HIT: FREE TEST");
+            saveSettings();
         });
 
         btnToggleDamage.setOnClickListener(v -> {
@@ -178,18 +182,21 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
             else shotDamage = 25;
             roomManager.setShotDamage(shotDamage);
             btnToggleDamage.setText("DMG: " + shotDamage);
+            saveSettings();
         });
 
         btnToggleSfx.setOnClickListener(v -> {
             sfxEnabled = !sfxEnabled;
             gameView.setSfxEnabled(sfxEnabled);
             btnToggleSfx.setText(sfxEnabled ? "SFX: ON" : "SFX: OFF");
+            saveSettings();
         });
 
         btnToggleVib.setOnClickListener(v -> {
             vibrateEnabled = !vibrateEnabled;
             gameView.setVibrateEnabled(vibrateEnabled);
             btnToggleVib.setText(vibrateEnabled ? "VIBRATE: ON" : "VIBRATE: OFF");
+            saveSettings();
         });
 
         btnStartMatch.setOnClickListener(v -> roomManager.startMatchAsHost());
@@ -199,7 +206,7 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
             showMenuGroup();
         });
 
-        btnLeaveMatch.setOnClickListener(v -> leaveMatchToLobby());
+        btnLeaveMatch.setOnClickListener(v -> showPauseMenu());
 
         enterImmersive();
         if (hasCamera()) {
@@ -207,6 +214,52 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
         } else {
             requestPermissions();
         }
+    }
+
+    private void loadSavedSettings() {
+        android.content.SharedPreferences prefs = getSharedPreferences("game_settings", MODE_PRIVATE);
+        requireColorMatch = prefs.getBoolean("require_color_match", true);
+        shotDamage = prefs.getInt("shot_damage", 25);
+        if (shotDamage != 20 && shotDamage != 25 && shotDamage != 50) shotDamage = 25;
+        sfxEnabled = prefs.getBoolean("sfx_enabled", true);
+        vibrateEnabled = prefs.getBoolean("vibrate_enabled", true);
+
+        roomManager.setRequireColorMatch(requireColorMatch);
+        roomManager.setShotDamage(shotDamage);
+        gameView.setSfxEnabled(sfxEnabled);
+        gameView.setVibrateEnabled(vibrateEnabled);
+        btnToggleHitMode.setText(requireColorMatch ? "HIT: COLOR BADGE" : "HIT: FREE TEST");
+        btnToggleDamage.setText("DMG: " + shotDamage);
+        btnToggleSfx.setText(sfxEnabled ? "SFX: ON" : "SFX: OFF");
+        btnToggleVib.setText(vibrateEnabled ? "VIBRATE: ON" : "VIBRATE: OFF");
+    }
+
+    private void saveSettings() {
+        getSharedPreferences("game_settings", MODE_PRIVATE).edit()
+                .putBoolean("require_color_match", requireColorMatch)
+                .putInt("shot_damage", shotDamage)
+                .putBoolean("sfx_enabled", sfxEnabled)
+                .putBoolean("vibrate_enabled", vibrateEnabled)
+                .apply();
+    }
+
+    private void showPauseMenu() {
+        if (!inMatch || (pauseDialog != null && pauseDialog.isShowing())) return;
+        gameView.setInputEnabled(false);
+        pauseDialog = new AlertDialog.Builder(this)
+                .setTitle("Game Paused")
+                .setMessage("Your controls are paused. Other players may continue until you leave the match.")
+                .setCancelable(false)
+                .setPositiveButton("RESUME", (dialog, which) -> {
+                    gameView.setInputEnabled(true);
+                    pauseDialog = null;
+                })
+                .setNegativeButton("LEAVE MATCH", (dialog, which) -> {
+                    pauseDialog = null;
+                    leaveMatchToLobby();
+                })
+                .create();
+        pauseDialog.show();
     }
 
     private String getNameInput() {
@@ -286,7 +339,8 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
     private void enterMatch() {
         inMatch = true;
         lobbyPanel.setVisibility(View.GONE);
-        btnLeaveMatch.setVisibility(View.GONE);
+        btnLeaveMatch.setText("PAUSE");
+        btnLeaveMatch.setVisibility(View.VISIBLE);
         gameView.setVisibility(View.VISIBLE);
         gameView.requestMatchReset();
         gameView.setInputEnabled(true);
@@ -347,6 +401,10 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
 
     private void leaveMatchToLobby() {
         inMatch = false;
+        if (pauseDialog != null) {
+            pauseDialog.dismiss();
+            pauseDialog = null;
+        }
         roomManager.close();
         gameView.setEnemyColorMask(0);
         gameView.setRoomHudText("");
@@ -374,7 +432,7 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
     @Override
     public void onBackPressed() {
         if (inMatch) {
-            leaveMatchToLobby();
+            showPauseMenu();
         } else {
             super.onBackPressed();
         }
