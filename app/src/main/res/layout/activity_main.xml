@@ -88,12 +88,12 @@
             <LinearLayout
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="14dp"
+                android:layout_marginTop="12dp"
                 android:orientation="horizontal">
 
                 <Button
                     android:id="@+id/btnHostRoom"
-                    android:layout_width="wrap_content"
+                    android:layout_width="140dp"
                     android:layout_height="wrap_content"
                     android:backgroundTint="#00B8D4"
                     android:text="@string/btn_host"
@@ -102,28 +102,34 @@
 
                 <Button
                     android:id="@+id/btnOpenJoin"
-                    android:layout_width="wrap_content"
+                    android:layout_width="140dp"
                     android:layout_height="wrap_content"
                     android:layout_marginStart="12dp"
                     android:backgroundTint="#FF5252"
                     android:text="@string/btn_join"
                     android:textColor="#FFFFFF"
                     android:textStyle="bold" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:orientation="horizontal">
 
                 <Button
                     android:id="@+id/btnPractice"
-                    android:layout_width="wrap_content"
+                    android:layout_width="140dp"
                     android:layout_height="wrap_content"
-                    android:layout_marginStart="10dp"
                     android:backgroundTint="#44FFFFFF"
                     android:text="@string/btn_practice"
                     android:textColor="#FFFFFF" />
 
                 <Button
                     android:id="@+id/btnSettingsOpen"
-                    android:layout_width="wrap_content"
+                    android:layout_width="140dp"
                     android:layout_height="wrap_content"
-                    android:layout_marginStart="10dp"
+                    android:layout_marginStart="12dp"
                     android:backgroundTint="#37474F"
                     android:text="@string/btn_mp_settings"
                     android:textColor="#00E5FF" />
