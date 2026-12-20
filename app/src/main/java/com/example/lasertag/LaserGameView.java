@@ -1252,7 +1252,6 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
                     vibrate(18);
                     addShake(3f * density);
                     gunState = GunState.SLIDE_RACK;
-                    if (vx9Animator != null) vx9Animator.play("rack");
                     stateT = 0f;
                     if (sfxEnabled && sound != null) sound.play(SoundManager.SLIDE);
                 }
@@ -1570,7 +1569,7 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
 
     private void drawGun(Canvas c) {
         if (vx9Animator != null && vx9Animator.isReady()) {
-            vx9Animator.draw(c, sw, sh, bmpPaint);
+            vx9Animator.draw(c, sw, sh, bmpPaint, swayX, swayY, recoil, gw);
             return;
         }
         buildGunMatrix();
