@@ -477,7 +477,12 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
         tvRoomPlayers.setText(sb.toString());
 
         gameView.setEnemyColorMask(roomManager.getEnemyColorMask());
-        if (!inMatch) gameView.setRoomHudText("ROOM " + roomCode + " · " + players.size() + "P · TEAM " + LanRoomManager.colorName(roomManager.getTeamColorId()));
+        if (inMatch) {
+            roundHudText = roomManager.getScoreboardText();
+            gameView.setRoomHudText(roundHudText);
+        } else {
+            gameView.setRoomHudText("ROOM " + roomCode + " · " + players.size() + "P · TEAM " + LanRoomManager.colorName(roomManager.getTeamColorId()));
+        }
         btnRestartMatch.setVisibility(inMatch && isHost ? View.VISIBLE : View.GONE);
         btnTeamColor.setText("TEAM COLOR: " + LanRoomManager.colorName(roomManager.getTeamColorId()));
         btnTeamColor.setEnabled(isHost);
@@ -500,8 +505,8 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
             gameView.requestMatchReset();
             gameView.setInputEnabled(true);
         }
-        roundHudText = "ROUND " + roundNumber + "/" + bestOfRounds
-                + (winCondition == LanRoomManager.WIN_HIGHEST_SCORE ? " · 90s" : " · LAST TEAM STANDING");
+        roundHudText = roomManager != null ? roomManager.getScoreboardText()
+                : "ROUND " + roundNumber + "/" + bestOfRounds;
         gameView.setRoomHudText(roundHudText);
         btnRestartMatch.setVisibility(roomManager != null && roomManager.isHost() ? View.VISIBLE : View.GONE);
     }
@@ -551,7 +556,7 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
     @Override
     public void onTeamColorChanged(int colorId) {
         btnTeamColor.setText("TEAM COLOR: " + LanRoomManager.colorName(colorId));
-        gameView.setRoomHudText(inMatch && !roundHudText.isEmpty() ? roundHudText
+        gameView.setRoomHudText(inMatch ? roomManager.getScoreboardText()
                 : "ROOM " + roomManager.getRoomCode() + " · TEAM " + LanRoomManager.colorName(colorId));
     }
 
