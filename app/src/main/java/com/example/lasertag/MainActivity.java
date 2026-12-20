@@ -148,16 +148,7 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
             showMenuGroup();
         });
 
-        btnLeaveMatch.setOnClickListener(v -> {
-            inMatch = false;
-            roomManager.close();
-            gameView.setEnemyColorMask(0);
-            gameView.setRoomHudText("");
-            gameView.setInputEnabled(false);
-            btnLeaveMatch.setVisibility(View.GONE);
-            showMenuGroup();
-            lobbyPanel.setVisibility(View.VISIBLE);
-        });
+        btnLeaveMatch.setOnClickListener(v -> leaveMatchToLobby());
 
         enterImmersive();
         if (hasCamera()) {
@@ -210,16 +201,18 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
 
     private void startCameraAndLobby() {
         permissionPanel.setVisibility(View.GONE);
-        gameView.setVisibility(View.VISIBLE);
         if (!cameraAttached) {
             cameraAttached = true;
             gameView.attachCamera(this, previewView);
         }
         if (!inMatch) {
             gameView.setInputEnabled(false);
+            gameView.setVisibility(View.GONE);
             lobbyPanel.setVisibility(View.VISIBLE);
             btnLeaveMatch.setVisibility(View.GONE);
             showMenuGroup();
+        } else {
+            gameView.setVisibility(View.VISIBLE);
         }
     }
 
@@ -240,7 +233,8 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
     private void enterMatch() {
         inMatch = true;
         lobbyPanel.setVisibility(View.GONE);
-        btnLeaveMatch.setVisibility(View.VISIBLE);
+        btnLeaveMatch.setVisibility(View.GONE);
+        gameView.setVisibility(View.VISIBLE);
         gameView.requestMatchReset();
         gameView.setInputEnabled(true);
     }
@@ -252,7 +246,7 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
     public void onLobbyUpdated(String roomCode, String localIp, boolean isHost, int localId,
                                List<LanRoomManager.PlayerInfo> players) {
         showRoomGroup(isHost);
-        tvRoomCode.setText("CODE " + roomCode);
+        tvRoomCode.setText(localIp != null && !localIp.isEmpty() ? "CODE " + roomCode + "  (" + localIp + ")" : "CODE " + roomCode);
 
         StringBuilder sb = new StringBuilder();
         for (LanRoomManager.PlayerInfo p : players) {
@@ -298,16 +292,39 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
         gameView.requestMatchReset();
     }
 
+    private void leaveMatchToLobby() {
+        inMatch = false;
+        roomManager.close();
+        gameView.setEnemyColorMask(0);
+        gameView.setRoomHudText("");
+        gameView.setInputEnabled(false);
+        gameView.setVisibility(View.GONE);
+        btnLeaveMatch.setVisibility(View.GONE);
+        showMenuGroup();
+        lobbyPanel.setVisibility(View.VISIBLE);
+    }
+
     @Override
     public void onDisconnected(String reason) {
         inMatch = false;
         gameView.setEnemyColorMask(0);
         gameView.setRoomHudText("");
         gameView.setInputEnabled(false);
+        gameView.setVisibility(View.GONE);
         btnLeaveMatch.setVisibility(View.GONE);
         lobbyPanel.setVisibility(View.VISIBLE);
         showMenuGroup();
         tvLobbyStatus.setText(reason);
+    }
+
+    @SuppressWarnings("deprecation")
+    @Override
+    public void onBackPressed() {
+        if (inMatch) {
+            leaveMatchToLobby();
+        } else {
+            super.onBackPressed();
+        }
     }
 
     // =====================================================================================
