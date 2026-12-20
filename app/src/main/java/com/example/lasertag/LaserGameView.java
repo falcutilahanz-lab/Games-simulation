@@ -239,6 +239,7 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
     private final Matrix baseGunMatrix = new Matrix();
     private final Matrix gunInvMatrix = new Matrix();
     private Bitmap gunBmp, magBmp, slideBmp, flashBmp;
+    private VX9SpriteAnimator vx9Animator;
     private volatile boolean assetsReady = false;
 
     private final Matrix gunMatrix = new Matrix();
@@ -772,6 +773,8 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
         recycle(slideBmp);
         recycle(flashBmp);
         gunBmp = magBmp = slideBmp = flashBmp = null;
+        if (vx9Animator != null) vx9Animator.release();
+        vx9Animator = null;
     }
 
     private static void recycle(Bitmap b) {
@@ -830,6 +833,9 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
         vignettePaint.setShader(new RadialGradient(cx, cy, Math.max(w, h) * 0.75f,
                 new int[]{0x00FF1010, 0x00FF1010, 0xDDFF1010}, new float[]{0f, 0.45f, 1f},
                 Shader.TileMode.CLAMP));
+
+        vx9Animator = new VX9SpriteAnimator(res, pkg);
+        if (vx9Animator.isAvailable()) vx9Animator.play("equip");
 
         assetsReady = true;
     }
@@ -1077,6 +1083,7 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
         pendingHitFx = false;
         ammo = MAG_SIZE;
         gunState = GunState.IDLE;
+        if (vx9Animator != null && vx9Animator.isReady()) vx9Animator.play("idle");
         stateT = 0f;
         manualReload = false;
         fireCooldown = 0f;
@@ -1166,6 +1173,7 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
         }
 
         updateGun(dt);
+        if (vx9Animator != null) vx9Animator.update(dt);
         updateEffects(dt);
     }
 
@@ -1244,6 +1252,7 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
                     vibrate(18);
                     addShake(3f * density);
                     gunState = GunState.SLIDE_RACK;
+                    if (vx9Animator != null) vx9Animator.play("rack");
                     stateT = 0f;
                     if (sfxEnabled && sound != null) sound.play(SoundManager.SLIDE);
                 }
@@ -1267,6 +1276,7 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
     }
 
     private void beginEject(boolean manual) {
+        if (vx9Animator != null) vx9Animator.play("reload");
         gunState = GunState.MAG_OUT;
         stateT = 0f;
         manualReload = manual;
@@ -1298,6 +1308,7 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
             triggerReleased = false;
         } else if (triggerReleased) {
             if (sfxEnabled && sound != null) sound.play(SoundManager.EMPTY);
+            if (vx9Animator != null) vx9Animator.play("empty");
             vibrate(8);
             fireCooldown = 0.25f;
             triggerReleased = false;
@@ -1306,6 +1317,7 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
     }
 
     private void shoot() {
+        if (vx9Animator != null) vx9Animator.play("fire");
         ammo--;
         gunState = GunState.FIRING;
         stateT = 0f;
@@ -1557,6 +1569,10 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
     }
 
     private void drawGun(Canvas c) {
+        if (vx9Animator != null && vx9Animator.isReady()) {
+            vx9Animator.draw(c, sw, sh, bmpPaint);
+            return;
+        }
         buildGunMatrix();
         c.save();
         c.concat(gunMatrix);
