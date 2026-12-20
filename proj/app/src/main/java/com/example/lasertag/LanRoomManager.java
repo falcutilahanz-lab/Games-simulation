@@ -64,6 +64,11 @@ public final class LanRoomManager {
     public static final int COLOR_GREEN = 2;
     public static final int COLOR_CYAN = 3;
     public static final int COLOR_YELLOW = 4;
+    // Additional team IDs; these do not change camera detection colors.
+    public static final int TEAM_PURPLE = 5;
+    public static final int TEAM_ORANGE = 6;
+    public static final int TEAM_PINK = 7;
+    public static final int TEAM_WHITE = 8;
 
     private static final String CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ";
     private static final int[] COLOR_CYCLE = { COLOR_CYAN, COLOR_RED, COLOR_GREEN, COLOR_YELLOW };
@@ -141,7 +146,7 @@ public final class LanRoomManager {
     private volatile int bestOfRounds = 3;
     private volatile int winCondition = WIN_LAST_TEAM_STANDING;
     private volatile int currentRound = 1;
-    private final int[] teamRoundWins = new int[5];
+    private final int[] teamRoundWins = new int[9];
     private volatile boolean roundInProgress = false;
     private volatile boolean matchFinished = false;
     private int roundSecondsRemaining = ROUND_DURATION_SECONDS;
@@ -193,6 +198,10 @@ public final class LanRoomManager {
             case COLOR_GREEN:  return "GREEN";
             case COLOR_CYAN:   return "CYAN";
             case COLOR_YELLOW: return "YELLOW";
+            case TEAM_PURPLE: return "PURPLE";
+            case TEAM_ORANGE: return "ORANGE";
+            case TEAM_PINK: return "PINK";
+            case TEAM_WHITE: return "WHITE";
             default:           return "NONE";
         }
     }
@@ -203,9 +212,29 @@ public final class LanRoomManager {
             case COLOR_GREEN:  return 0xFF34C759;
             case COLOR_CYAN:   return 0xFF00E5FF;
             case COLOR_YELLOW: return 0xFFFFCC00;
+            case TEAM_PURPLE: return 0xFFB56BFF;
+            case TEAM_ORANGE: return 0xFFFF8A00;
+            case TEAM_PINK: return 0xFFFF69B4;
+            case TEAM_WHITE: return 0xFFF5F5F5;
             default:           return 0xFFFFFFFF;
         }
     }
+
+    public static String colorSymbol(int colorId) {
+        switch (colorId) {
+            case COLOR_RED: return "🔴";
+            case COLOR_GREEN: return "🟢";
+            case COLOR_CYAN: return "🔵";
+            case COLOR_YELLOW: return "🟡";
+            case TEAM_PURPLE: return "🟣";
+            case TEAM_ORANGE: return "🟠";
+            case TEAM_PINK: return "🩷";
+            case TEAM_WHITE: return "⚪";
+            default: return "⚫";
+        }
+    }
+
+    public static String teamLabel(int teamId) { return colorSymbol(teamId) + " " + colorName(teamId); }
 
     public boolean isActive() { return active; }
     public boolean isHost() { return isHost; }
@@ -219,7 +248,7 @@ public final class LanRoomManager {
     public int getTeamColorId() { return teamColorId; }
     public void setTeamColor(int colorId) {
         if (!isHost || !active) return;
-        if (colorId != COLOR_RED && colorId != COLOR_GREEN && colorId != COLOR_CYAN && colorId != COLOR_YELLOW) return;
+        if (!isValidTeam(colorId)) return;
         teamColorId = colorId;
         broadcastToAll("TEAMCOLOR|" + colorId);
         main.post(() -> listener.onTeamColorChanged(colorId));
@@ -243,8 +272,7 @@ public final class LanRoomManager {
     }
 
     private static boolean isValidTeam(int teamId) {
-        return teamId == COLOR_RED || teamId == COLOR_GREEN
-                || teamId == COLOR_CYAN || teamId == COLOR_YELLOW;
+        return teamId >= COLOR_RED && teamId <= TEAM_WHITE;
     }
     public void setRequireColorMatch(boolean req) { requireColorMatch = req; }
 
@@ -265,8 +293,8 @@ public final class LanRoomManager {
 
     /** Compact live team scoreboard for the in-game HUD. */
     public String getScoreboardText() {
-        int[] scores = new int[5];
-        boolean[] present = new boolean[5];
+        int[] scores = new int[9];
+        boolean[] present = new boolean[9];
         synchronized (cachedPlayers) {
             for (PlayerInfo p : cachedPlayers) {
                 if (isValidTeam(p.teamId)) {
@@ -277,7 +305,7 @@ public final class LanRoomManager {
         }
         StringBuilder out = new StringBuilder("ROUND ").append(currentRound).append("/").append(bestOfRounds).append("  ");
         boolean first = true;
-        for (int team = 1; team <= 4; team++) {
+        for (int team = 1; team <= TEAM_WHITE; team++) {
             if (!present[team]) continue;
             if (!first) out.append(" | ");
             out.append(colorName(team)).append(" ").append(scores[team]);
@@ -476,12 +504,17 @@ public final class LanRoomManager {
     }
 
     private String winsCsv() {
-        return teamRoundWins[1] + "," + teamRoundWins[2] + "," + teamRoundWins[3] + "," + teamRoundWins[4];
+        StringBuilder csv = new StringBuilder();
+        for (int team = 1; team <= TEAM_WHITE; team++) {
+            if (team > 1) csv.append(',');
+            csv.append(teamRoundWins[team]);
+        }
+        return csv.toString();
     }
 
     private void applyWinsCsv(String csv) {
         String[] values = csv.split(",");
-        for (int i = 1; i <= 4; i++) teamRoundWins[i] = values.length >= i ? parseIntSafe(values[i - 1], 0) : 0;
+        for (int i = 1; i <= TEAM_WHITE; i++) teamRoundWins[i] = values.length >= i ? parseIntSafe(values[i - 1], 0) : 0;
     }
 
     private String roundResultText(int winnerTeam, boolean finalMatch) {
@@ -629,9 +662,10 @@ public final class LanRoomManager {
     }
 
     private int pickNextTeam() {
-        int[] counts = new int[5];
+        int[] counts = new int[9];
         for (PlayerInfo p : hostPlayers) if (isValidTeam(p.teamId)) counts[p.teamId]++;
-        int[] order = { COLOR_CYAN, COLOR_RED, COLOR_GREEN, COLOR_YELLOW };
+        int[] order = { COLOR_CYAN, COLOR_RED, COLOR_GREEN, COLOR_YELLOW,
+                TEAM_PURPLE, TEAM_ORANGE, TEAM_PINK, TEAM_WHITE };
         int selected = order[0];
         for (int team : order) if (counts[team] < counts[selected]) selected = team;
         return selected;
@@ -828,7 +862,7 @@ public final class LanRoomManager {
             }
         } else if (line.startsWith("TEAMCOLOR|")) {
             int selected = parseIntSafe(line.substring(10), COLOR_CYAN);
-            if (selected == COLOR_RED || selected == COLOR_GREEN || selected == COLOR_CYAN || selected == COLOR_YELLOW) {
+            if (isValidTeam(selected)) {
                 teamColorId = selected;
                 main.post(() -> listener.onTeamColorChanged(selected));
             }
