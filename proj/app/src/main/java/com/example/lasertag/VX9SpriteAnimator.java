@@ -39,7 +39,15 @@ final class VX9SpriteAnimator {
     boolean isReady() { return frames != null && frames.length > 0 && frames[0] != null; }
 
     void play(String nextState) {
-        if (!available || nextState == null || nextState.equals(state)) return;
+        if (!available || nextState == null) return;
+        if (nextState.equals(state)) {
+            // A rapid second shot must restart the muzzle/fire sequence.
+            if ("fire".equals(nextState)) {
+                frameIndex = 0;
+                frameElapsedMs = 0f;
+            }
+            return;
+        }
         int count = frameCount(nextState);
         if (count <= 0) return;
 
@@ -92,12 +100,25 @@ final class VX9SpriteAnimator {
         }
     }
 
-    void draw(Canvas canvas, int screenWidth, int screenHeight, Paint paint) {
+    void draw(Canvas canvas, int screenWidth, int screenHeight, Paint paint,
+              float swayX, float swayY, float recoil, float gunWidth) {
         if (!isReady()) return;
         int height = Math.max(1, Math.round(screenHeight * 0.62f));
         int width = Math.round(height * (FRAME_W / (float) FRAME_H));
         destination.set(screenWidth - width, screenHeight - height, screenWidth, screenHeight);
+
+        // Match the legacy weapon's motion so the sprite does not feel detached
+        // from the player's movement, camera sway, and shot recoil.
+        float pivotX = destination.left + LaserGameView.RECOIL_PIV_X * width;
+        float pivotY = destination.top + LaserGameView.RECOIL_PIV_Y * height;
+        float moveX = swayX + recoil * LaserGameView.RECOIL_BACK * gunWidth;
+        float moveY = swayY + recoil * LaserGameView.RECOIL_DOWN * gunWidth;
+        canvas.save();
+        canvas.translate(moveX, moveY);
+        canvas.rotate(LaserGameView.GUN_BASE_ROT_DEG
+                + recoil * LaserGameView.RECOIL_ROT_DEG, pivotX, pivotY);
         canvas.drawBitmap(frames[frameIndex], null, destination, paint);
+        canvas.restore();
     }
 
     void release() {
