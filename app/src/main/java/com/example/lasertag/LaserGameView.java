@@ -1,0 +1,1709 @@
+package com.example.lasertag;
+
+import android.Manifest;
+import android.content.Context;
+import android.content.pm.PackageManager;
+import android.content.res.Resources;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
+import android.graphics.Matrix;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.PixelFormat;
+import android.graphics.PorterDuff;
+import android.graphics.RadialGradient;
+import android.graphics.RectF;
+import android.graphics.Shader;
+import android.graphics.Typeface;
+import android.hardware.Sensor;
+import android.hardware.SensorEvent;
+import android.hardware.SensorEventListener;
+import android.hardware.SensorManager;
+import android.os.Build;
+import android.os.Process;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
+import android.util.AttributeSet;
+import android.util.Size;
+import android.view.MotionEvent;
+import android.view.Surface;
+import android.view.SurfaceHolder;
+import android.view.SurfaceView;
+import android.view.WindowManager;
+
+import androidx.camera.core.AspectRatio;
+import androidx.camera.core.CameraSelector;
+import androidx.camera.core.ImageAnalysis;
+import androidx.camera.core.ImageProxy;
+import androidx.camera.core.Preview;
+import androidx.camera.core.resolutionselector.AspectRatioStrategy;
+import androidx.camera.core.resolutionselector.ResolutionSelector;
+import androidx.camera.core.resolutionselector.ResolutionStrategy;
+import androidx.camera.lifecycle.ProcessCameraProvider;
+import androidx.camera.view.PreviewView;
+import androidx.core.content.ContextCompat;
+import androidx.lifecycle.LifecycleOwner;
+
+import com.google.common.util.concurrent.ListenableFuture;
+
+import java.nio.ByteBuffer;
+import java.util.Random;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * Layered 2D first-person laser-tag overlay drawn on a translucent SurfaceView above a CameraX preview.
+ *
+ * Multiplayer-ready build with zero-allocation YUV center color detection for Light Wars-style
+ * camera aiming on 3-4 GB RAM phones.
+ */
+public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback, SensorEventListener {
+
+    // =====================================================================================
+    //  Multiplayer sync hook
+    // =====================================================================================
+    public interface ShotListener {
+        /** Called on the game thread after each local shot (detectedColor matches LanRoomManager.COLOR_*). */
+        void onShotFired(float normAimX, float normAimY, int ammoRemaining, int detectedColor);
+    }
+
+    // =====================================================================================
+    //  TUNABLE ANCHORS / PIVOTS
+    // =====================================================================================
+    public static final float GUN_WIDTH_FRAC = 0.28f;
+    public static final float GUN_MAX_HEIGHT_FRAC = 0.42f;
+    public static final float GUN_RIGHT_FRAC = 0.77f;
+    public static final float GUN_BOTTOM_FRAC = 0.84f;
+    public static final float GUN_BASE_ROT_DEG = -13.5f;
+
+    public static final float MUZZLE_X = 0.04f;
+    public static final float MUZZLE_Y = 0.41f;
+    public static final float FLASH_W = 0.55f;
+
+    public static final float RECOIL_PIV_X = 0.85f;
+    public static final float RECOIL_PIV_Y = 0.80f;
+    public static final float RECOIL_ROT_DEG = 4.5f;
+    public static final float RECOIL_BACK = 0.035f;
+    public static final float RECOIL_DOWN = 0.022f;
+
+    public static final float MAG_H = 0.56f;
+    public static final float MAG_CX = 0.80f;
+    public static final float MAG_BOTTOM = 1.00f;
+    public static final float MAG_AXIS_DEG = 14f;
+    public static final float MAG_TRAVEL = 0.95f;
+
+    public static final float SLIDE_W = 0.70f;
+    public static final float SLIDE_X = 0.21f;
+    public static final float SLIDE_Y = -0.15f;
+    public static final float SLIDE_AXIS_DEG = 14f;
+    public static final float SLIDE_TRAVEL = 0.16f;
+
+    public static final float MAGZONE_L = 0.55f, MAGZONE_T = 0.45f, MAGZONE_R = 1.05f, MAGZONE_B = 1.60f;
+
+    public static final float PARALLAX_SIGN_X = 1f;
+    public static final float PARALLAX_SIGN_Y = 1f;
+
+    private static final float FB_GUN_H_OVER_W = 0.72f;
+    private static final float FB_MAG_W_OVER_H = 0.65f;
+    private static final float FB_SLIDE_H_OVER_W = 0.53f;
+    private static final float FB_FLASH_H_OVER_W = 0.60f;
+
+    // =====================================================================================
+    //  Gameplay constants
+    // =====================================================================================
+    public enum GunState { IDLE, FIRING, MAG_OUT, MAG_IN, SLIDE_RACK, EMPTY }
+
+    private static final int MAG_SIZE = 20;
+    private static final int MAX_PARTICLES = 220;
+    private static final int MAX_TRACERS = 6;
+    private static final int MAX_MARKERS = 8;
+    private static final int MAX_RINGS = 6;
+    private static final float DT = 1f / 60f;
+    private static final long STEP_NS = 16_666_667L;
+    private static final float FIRE_INTERVAL = 0.16f;
+    private static final float FLASH_TIME = 0.07f;
+    private static final float PLAYER_MAX_HP = 100f;
+
+    private static final double MAG_AXIS_RAD = Math.toRadians(MAG_AXIS_DEG);
+    private static final double SLIDE_AXIS_RAD = Math.toRadians(SLIDE_AXIS_DEG);
+    private static final float MAG_AX = (float) Math.sin(MAG_AXIS_RAD);
+    private static final float MAG_AY = (float) Math.cos(MAG_AXIS_RAD);
+    private static final float SLIDE_AX = (float) Math.cos(SLIDE_AXIS_RAD);
+    private static final float SLIDE_AY = -(float) Math.sin(SLIDE_AXIS_RAD);
+
+    private static final int CYAN = 0x00E5FF;
+    private static final int WHITE = 0xFFFFFF;
+    private static final int RED = 0xFF3B30;
+    private static final int ORANGE = 0xFF9500;
+
+    private static final String[] TARGET_LABELS = {
+            "", "LOCK: RED", "LOCK: GREEN", "LOCK: CYAN", "LOCK: YELLOW"
+    };
+
+    // =====================================================================================
+    //  State
+    // =====================================================================================
+    private final float[] ppx = new float[MAX_PARTICLES], ppy = new float[MAX_PARTICLES];
+    private final float[] pvx = new float[MAX_PARTICLES], pvy = new float[MAX_PARTICLES];
+    private final float[] plife = new float[MAX_PARTICLES], pmax = new float[MAX_PARTICLES];
+    private final float[] psize = new float[MAX_PARTICLES];
+    private final int[] pcolor = new int[MAX_PARTICLES];
+    private final byte[] ptype = new byte[MAX_PARTICLES];
+    private int pHead = 0;
+
+    private final float[] tx1 = new float[MAX_TRACERS], ty1 = new float[MAX_TRACERS];
+    private final float[] tx2 = new float[MAX_TRACERS], ty2 = new float[MAX_TRACERS];
+    private final float[] tlife = new float[MAX_TRACERS];
+    private int tHead = 0;
+
+    private final float[] mkx = new float[MAX_MARKERS], mky = new float[MAX_MARKERS];
+    private final float[] mklife = new float[MAX_MARKERS];
+    private final boolean[] mkKill = new boolean[MAX_MARKERS];
+    private int mkHead = 0;
+
+    private final float[] rgx = new float[MAX_RINGS], rgy = new float[MAX_RINGS];
+    private final float[] rglife = new float[MAX_RINGS], rgR = new float[MAX_RINGS];
+    private int rgHead = 0;
+
+    private GunState gunState = GunState.IDLE;
+    private float stateT = 0f;
+    private boolean manualReload = false;
+    private int ammo = MAG_SIZE;
+    private float fireCooldown = 0f;
+    private boolean triggerReleased = true;
+    private float recoil = 0f;
+    private float flashT = 0f;
+    private float flashScale = 1f;
+    private float magOffset = 0f, magAlpha = 1f, magRot = 0f, rackOffset = 0f;
+
+    private volatile int score = 0;
+    private volatile float playerHp = PLAYER_MAX_HP;
+    private volatile float pendingRemoteDamage = 0f;
+    private volatile boolean pendingHitFx = false;
+    private volatile boolean pendingHitKill = false;
+    private volatile float pendingHitNormX = 0.5f, pendingHitNormY = 0.5f;
+    private volatile boolean resetRequested = false;
+    private volatile ShotListener shotListener;
+    private volatile int enemyColorMask = 0;
+    private volatile int detectedTargetColor = LanRoomManager.COLOR_NONE;
+    private volatile String roomHudText = "";
+
+    private float damageFlash = 0f;
+    private boolean gameOver = false;
+    private float gameOverT = 0f;
+    private float time = 0f;
+    private float shakeMag = 0f, shakeX = 0f, shakeY = 0f;
+    private float parX = 0f, parY = 0f, swayX = 0f, swayY = 0f;
+    private float flashHitMarkT = 0f;
+
+    private volatile String scoreText = "SCORE 0";
+    private final String[] ammoText = new String[MAG_SIZE + 1];
+
+    private volatile boolean fireHeld = false;
+    private volatile boolean reloadRequested = false;
+    private volatile boolean swipeEject = false;
+    private volatile boolean swipeInsert = false;
+    private volatile boolean restartRequested = false;
+    private volatile boolean inputEnabled = true;
+    private int firePointer = -1;
+    private int swipePointer = -1;
+    private float swipeStartY = 0f;
+
+    // sensors
+    private SensorManager sensorManager;
+    private boolean sensorsRegistered = false;
+    private int displayRotation = Surface.ROTATION_90;
+    private volatile float rawPan = 0f, rawTilt = 0f;
+    private float panSmooth = 0f, tiltSmooth = 0f;
+    private final float[] rotMat = new float[9];
+    private final float[] rotMatRemapped = new float[9];
+    private final float[] orient = new float[3];
+    private float lastAz = 0f, lastPitch = 0f;
+    private long lastRotNs = 0L;
+    private boolean haveLastRot = false;
+
+    // geometry / assets
+    private Resources res;
+    private String pkg;
+    private float density = 1f;
+    private int sw = 0, sh = 0;
+    private float cx, cy;
+    private float gunX, gunY, gw, gh;
+    private float fireCx, fireCy, fireR, reloadCx, reloadCy, reloadR;
+    private float magLeft, magTop, slideLeft, slideTop;
+    private final RectF magZoneLocal = new RectF();
+    private final RectF magZone = new RectF();
+    private final Matrix baseGunMatrix = new Matrix();
+    private final Matrix gunInvMatrix = new Matrix();
+    private Bitmap gunBmp, magBmp, slideBmp, flashBmp;
+    private volatile boolean assetsReady = false;
+
+    private final Matrix gunMatrix = new Matrix();
+    private final float[] pts = new float[2];
+    private final float[] touchPts = new float[2];
+    private float muzzleX, muzzleY;
+
+    // paints (allocated once)
+    private final Paint bmpPaint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
+    private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint vignettePaint = new Paint();
+
+    // threading
+    private GameThread gameThread;
+    private boolean surfaceReady = false;
+    private boolean hostResumed = false;
+    private boolean destroyed = false;
+    private boolean useHwCanvas = Build.VERSION.SDK_INT >= 26;
+    private final Random rnd = new Random();
+
+    // services
+    private SoundManager sound;
+    private Vibrator vibrator;
+    private boolean canVibrate = false;
+
+    // camera
+    private LifecycleOwner lifecycleOwner;
+    private PreviewView previewView;
+    private ProcessCameraProvider cameraProvider;
+    private ExecutorService analysisExecutor;
+    private boolean cameraBinding = false;
+    private int frameCounter = 0;
+    private volatile int cameraLuma = -1;
+    private volatile String cameraStatus = "";
+
+    public LaserGameView(Context context) {
+        super(context);
+        init(context);
+    }
+
+    public LaserGameView(Context context, AttributeSet attrs) {
+        super(context, attrs);
+        init(context);
+    }
+
+    public LaserGameView(Context context, AttributeSet attrs, int defStyleAttr) {
+        super(context, attrs, defStyleAttr);
+        init(context);
+    }
+
+    @SuppressWarnings("deprecation")
+    private void init(Context ctx) {
+        for (int i = 0; i <= MAG_SIZE; i++) ammoText[i] = i + "/" + MAG_SIZE;
+
+        getHolder().addCallback(this);
+        getHolder().setFormat(PixelFormat.TRANSLUCENT);
+        setZOrderOnTop(true);
+        setFocusable(true);
+
+        res = ctx.getResources();
+        pkg = ctx.getPackageName();
+        density = res.getDisplayMetrics().density;
+
+        sound = new SoundManager(ctx);
+
+        canVibrate = ContextCompat.checkSelfPermission(ctx, Manifest.permission.VIBRATE)
+                == PackageManager.PERMISSION_GRANTED;
+        if (canVibrate) {
+            vibrator = (Vibrator) ctx.getSystemService(Context.VIBRATOR_SERVICE);
+            if (vibrator == null || !vibrator.hasVibrator()) canVibrate = false;
+        }
+
+        sensorManager = (SensorManager) ctx.getSystemService(Context.SENSOR_SERVICE);
+        WindowManager wm = (WindowManager) ctx.getSystemService(Context.WINDOW_SERVICE);
+        if (wm != null && wm.getDefaultDisplay() != null) {
+            displayRotation = wm.getDefaultDisplay().getRotation();
+        }
+
+        stroke.setStyle(Paint.Style.STROKE);
+        stroke.setStrokeCap(Paint.Cap.ROUND);
+        fill.setStyle(Paint.Style.FILL);
+        text.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
+
+        resetGame();
+    }
+
+    // =====================================================================================
+    //  Multiplayer / room-sync hooks (safe to call from any thread)
+    // =====================================================================================
+    public void setShotListener(ShotListener listener) {
+        shotListener = listener;
+    }
+
+    public void setInputEnabled(boolean enabled) {
+        inputEnabled = enabled;
+        if (!enabled) {
+            fireHeld = false;
+            firePointer = -1;
+            swipePointer = -1;
+        }
+    }
+
+    public void setEnemyColorMask(int mask) {
+        enemyColorMask = mask;
+    }
+
+    public void setRoomHudText(String label) {
+        roomHudText = label == null ? "" : label;
+    }
+
+    public void setRemoteScore(int newScore) {
+        score = Math.max(0, newScore);
+        scoreText = "SCORE " + score;
+    }
+
+    public void applyRemoteDamage(float dmg) {
+        if (dmg > 0f) pendingRemoteDamage += dmg;
+    }
+
+    public void setRemoteHp(float hp) {
+        playerHp = clamp(hp, 0f, PLAYER_MAX_HP);
+        if (playerHp <= 0f && !gameOver) {
+            gameOver = true;
+            gameOverT = 0f;
+            fireHeld = false;
+        }
+    }
+
+    public void onRemoteHitConfirmed(float normX, float normY, boolean eliminated) {
+        pendingHitNormX = clamp(normX, 0f, 1f);
+        pendingHitNormY = clamp(normY, 0f, 1f);
+        pendingHitKill = eliminated;
+        pendingHitFx = true;
+    }
+
+    public void requestMatchReset() {
+        resetRequested = true;
+    }
+
+    public int getDetectedTargetColor() {
+        return detectedTargetColor;
+    }
+
+    // =====================================================================================
+    //  Host lifecycle
+    // =====================================================================================
+    public void onHostResume() {
+        hostResumed = true;
+        registerSensors();
+        if (sound != null) sound.resume();
+        maybeStartThread();
+    }
+
+    public void onHostPause() {
+        hostResumed = false;
+        unregisterSensors();
+        stopThread();
+        fireHeld = false;
+        firePointer = -1;
+        swipePointer = -1;
+        if (sound != null) sound.pause();
+    }
+
+    public void onHostDestroy() {
+        destroyed = true;
+        hostResumed = false;
+        shotListener = null;
+        unregisterSensors();
+        stopThread();
+        stopCamera();
+        if (sound != null) {
+            sound.release();
+            sound = null;
+        }
+        releaseBitmaps();
+    }
+
+    // =====================================================================================
+    //  CameraX + YUV center color detection
+    // =====================================================================================
+    public void attachCamera(LifecycleOwner owner, PreviewView preview) {
+        lifecycleOwner = owner;
+        previewView = preview;
+        bindCamera();
+    }
+
+    private void bindCamera() {
+        if (lifecycleOwner == null || previewView == null || cameraBinding || destroyed) return;
+        final Context app = getContext().getApplicationContext();
+        if (ContextCompat.checkSelfPermission(app, Manifest.permission.CAMERA)
+                != PackageManager.PERMISSION_GRANTED) {
+            cameraStatus = "NO CAMERA PERMISSION";
+            return;
+        }
+        cameraBinding = true;
+        final ListenableFuture<ProcessCameraProvider> future = ProcessCameraProvider.getInstance(app);
+        future.addListener(() -> {
+            if (destroyed) return;
+            try {
+                cameraProvider = future.get();
+                Preview preview = new Preview.Builder()
+                        .setResolutionSelector(new ResolutionSelector.Builder()
+                                .setAspectRatioStrategy(new AspectRatioStrategy(
+                                        AspectRatio.RATIO_16_9, AspectRatioStrategy.FALLBACK_RULE_AUTO))
+                                .build())
+                        .build();
+                preview.setSurfaceProvider(previewView.getSurfaceProvider());
+
+                analysisExecutor = Executors.newSingleThreadExecutor();
+                ImageAnalysis analysis = new ImageAnalysis.Builder()
+                        .setResolutionSelector(new ResolutionSelector.Builder()
+                                .setAspectRatioStrategy(new AspectRatioStrategy(
+                                        AspectRatio.RATIO_4_3, AspectRatioStrategy.FALLBACK_RULE_AUTO))
+                                .setResolutionStrategy(new ResolutionStrategy(new Size(640, 480),
+                                        ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER))
+                                .build())
+                        .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                        .build();
+                analysis.setAnalyzer(analysisExecutor, this::analyzeFrame);
+
+                cameraProvider.unbindAll();
+                try {
+                    cameraProvider.bindToLifecycle(lifecycleOwner,
+                            CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis);
+                } catch (Exception two) {
+                    analysis.clearAnalyzer();
+                    cameraProvider.unbindAll();
+                    cameraProvider.bindToLifecycle(lifecycleOwner,
+                            CameraSelector.DEFAULT_BACK_CAMERA, preview);
+                }
+                cameraStatus = "";
+            } catch (Exception e) {
+                cameraStatus = "CAMERA ERROR";
+                cameraBinding = false;
+            }
+        }, ContextCompat.getMainExecutor(app));
+    }
+
+    /** Samples the center 24x24 patch from YUV_420_888 to compute luma + dominant target badge color. */
+    private void analyzeFrame(ImageProxy image) {
+        try {
+            if ((++frameCounter & 1) == 0) {
+                ImageProxy.PlaneProxy[] planes = image.getPlanes();
+                if (planes.length >= 3) {
+                    ByteBuffer yBuf = planes[0].getBuffer();
+                    ByteBuffer uBuf = planes[1].getBuffer();
+                    ByteBuffer vBuf = planes[2].getBuffer();
+                    int yRow = planes[0].getRowStride(), yPix = planes[0].getPixelStride();
+                    int uRow = planes[1].getRowStride(), uPix = planes[1].getPixelStride();
+                    int vRow = planes[2].getRowStride(), vPix = planes[2].getPixelStride();
+                    int w = image.getWidth();
+                    int h = image.getHeight();
+                    int x0 = Math.max(0, w / 2 - 12);
+                    int y0 = Math.max(0, h / 2 - 12);
+
+                    int sumY = 0, sumU = 0, sumV = 0, n = 0;
+                    for (int y = 0; y < 24; y += 2) {
+                        int py = y0 + y;
+                        int uy = py >> 1;
+                        for (int x = 0; x < 24; x += 2) {
+                            int px = x0 + x;
+                            int ux = px >> 1;
+                            int yi = py * yRow + px * yPix;
+                            int ui = uy * uRow + ux * uPix;
+                            int vi = uy * vRow + ux * vPix;
+                            if (yi >= 0 && yi < yBuf.limit()
+                                    && ui >= 0 && ui < uBuf.limit()
+                                    && vi >= 0 && vi < vBuf.limit()) {
+                                sumY += yBuf.get(yi) & 0xFF;
+                                sumU += uBuf.get(ui) & 0xFF;
+                                sumV += vBuf.get(vi) & 0xFF;
+                                n++;
+                            }
+                        }
+                    }
+                    if (n > 0) {
+                        int avgY = sumY / n;
+                        int avgU = (sumU / n) - 128;
+                        int avgV = (sumV / n) - 128;
+                        cameraLuma = avgY;
+
+                        int r = avgY + ((359 * avgV) >> 8);
+                        int g = avgY - ((88 * avgU + 183 * avgV) >> 8);
+                        int b = avgY + ((454 * avgU) >> 8);
+                        r = r < 0 ? 0 : (r > 255 ? 255 : r);
+                        g = g < 0 ? 0 : (g > 255 ? 255 : g);
+                        b = b < 0 ? 0 : (b > 255 ? 255 : b);
+                        detectedTargetColor = classifyTargetColor(r, g, b);
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            image.close();
+        }
+    }
+
+    private static int classifyTargetColor(int r, int g, int b) {
+        int max = Math.max(r, Math.max(g, b));
+        int min = Math.min(r, Math.min(g, b));
+        if (max < 85 || (max - min) < 55) return LanRoomManager.COLOR_NONE;
+
+        if (r > g + 45 && r > b + 45) return LanRoomManager.COLOR_RED;
+        if (g > r + 35 && g > b + 35) return LanRoomManager.COLOR_GREEN;
+        if (r > 135 && g > 130 && b < Math.min(r, g) - 55) return LanRoomManager.COLOR_YELLOW;
+        if (b > r + 40 && g > r + 25) return LanRoomManager.COLOR_CYAN;
+        return LanRoomManager.COLOR_NONE;
+    }
+
+    public int getCameraLuma() {
+        return cameraLuma;
+    }
+
+    private void stopCamera() {
+        try {
+            if (cameraProvider != null) cameraProvider.unbindAll();
+        } catch (Throwable ignored) {}
+        cameraProvider = null;
+        if (analysisExecutor != null) {
+            analysisExecutor.shutdownNow();
+            analysisExecutor = null;
+        }
+        cameraBinding = false;
+    }
+
+    // =====================================================================================
+    //  SurfaceHolder.Callback
+    // =====================================================================================
+    @Override
+    public void surfaceCreated(SurfaceHolder holder) {
+        surfaceReady = true;
+    }
+
+    @Override
+    public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
+        stopThread();
+        if (width > 0 && height > 0 && (width != sw || height != sh || !assetsReady)) {
+            buildAssets(width, height);
+        }
+        surfaceReady = true;
+        maybeStartThread();
+    }
+
+    @Override
+    public void surfaceDestroyed(SurfaceHolder holder) {
+        surfaceReady = false;
+        stopThread();
+    }
+
+    private void maybeStartThread() {
+        if (gameThread != null || !surfaceReady || !hostResumed || !assetsReady || destroyed) return;
+        gameThread = new GameThread();
+        gameThread.start();
+    }
+
+    private void stopThread() {
+        GameThread t = gameThread;
+        gameThread = null;
+        if (t == null) return;
+        t.running = false;
+        t.interrupt();
+        try {
+            t.join(700);
+        } catch (InterruptedException ignored) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private final class GameThread extends Thread {
+        volatile boolean running = true;
+
+        GameThread() {
+            super("LaserGameLoop");
+        }
+
+        @Override
+        public void run() {
+            Process.setThreadPriority(Process.THREAD_PRIORITY_DISPLAY);
+            long prev = System.nanoTime();
+            long acc = 0L;
+            while (running) {
+                long now = System.nanoTime();
+                long frame = now - prev;
+                prev = now;
+                if (frame > 100_000_000L) frame = 100_000_000L;
+                acc += frame;
+                int steps = 0;
+                while (acc >= STEP_NS && steps < 5) {
+                    update(DT);
+                    acc -= STEP_NS;
+                    steps++;
+                }
+                if (steps == 5) acc = 0L;
+
+                Canvas c = lockCanvasSafe();
+                if (c != null) {
+                    try {
+                        render(c);
+                    } finally {
+                        try {
+                            getHolder().getSurface().unlockCanvasAndPost(c);
+                        } catch (Throwable ignored) {}
+                    }
+                }
+                long spentMs = (System.nanoTime() - now) / 1_000_000L;
+                long sleepMs = 16L - spentMs;
+                if (sleepMs > 1L) {
+                    try {
+                        Thread.sleep(sleepMs);
+                    } catch (InterruptedException e) {
+                        if (!running) break;
+                    }
+                }
+            }
+        }
+    }
+
+    private Canvas lockCanvasSafe() {
+        Surface s = getHolder().getSurface();
+        if (s == null || !s.isValid()) return null;
+        try {
+            if (useHwCanvas && Build.VERSION.SDK_INT >= 26) return s.lockHardwareCanvas();
+            return s.lockCanvas(null);
+        } catch (Throwable t) {
+            useHwCanvas = false;
+            try {
+                return s.lockCanvas(null);
+            } catch (Throwable t2) {
+                return null;
+            }
+        }
+    }
+
+    // =====================================================================================
+    //  Sensors
+    // =====================================================================================
+    private void registerSensors() {
+        if (sensorManager == null || sensorsRegistered) return;
+        try {
+            Sensor gyro = sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE);
+            if (gyro != null) {
+                sensorsRegistered = sensorManager.registerListener(this, gyro, SensorManager.SENSOR_DELAY_GAME);
+            } else {
+                Sensor rv = sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR);
+                if (rv != null) {
+                    haveLastRot = false;
+                    sensorsRegistered = sensorManager.registerListener(this, rv, SensorManager.SENSOR_DELAY_GAME);
+                }
+            }
+        } catch (Throwable ignored) {
+            sensorsRegistered = false;
+        }
+    }
+
+    private void unregisterSensors() {
+        if (sensorManager != null && sensorsRegistered) {
+            try {
+                sensorManager.unregisterListener(this);
+            } catch (Throwable ignored) {}
+        }
+        sensorsRegistered = false;
+        rawPan = 0f;
+        rawTilt = 0f;
+    }
+
+    @Override
+    public void onSensorChanged(SensorEvent e) {
+        float flip = (displayRotation == Surface.ROTATION_270) ? -1f : 1f;
+        if (e.sensor.getType() == Sensor.TYPE_GYROSCOPE) {
+            rawPan = PARALLAX_SIGN_X * flip * e.values[0];
+            rawTilt = PARALLAX_SIGN_Y * flip * e.values[1];
+        } else if (e.sensor.getType() == Sensor.TYPE_ROTATION_VECTOR) {
+            SensorManager.getRotationMatrixFromVector(rotMat, e.values);
+            int ax = SensorManager.AXIS_Y, ay = SensorManager.AXIS_MINUS_X;
+            if (displayRotation == Surface.ROTATION_270) {
+                ax = SensorManager.AXIS_MINUS_Y;
+                ay = SensorManager.AXIS_X;
+            }
+            SensorManager.remapCoordinateSystem(rotMat, ax, ay, rotMatRemapped);
+            SensorManager.getOrientation(rotMatRemapped, orient);
+            long now = e.timestamp;
+            if (haveLastRot && now > lastRotNs) {
+                float dtSec = (now - lastRotNs) * 1e-9f;
+                float dAz = orient[0] - lastAz;
+                if (dAz > Math.PI) dAz -= 2f * (float) Math.PI;
+                if (dAz < -Math.PI) dAz += 2f * (float) Math.PI;
+                float dPitch = orient[1] - lastPitch;
+                rawPan = PARALLAX_SIGN_X * -dAz / Math.max(dtSec, 0.001f);
+                rawTilt = PARALLAX_SIGN_Y * dPitch / Math.max(dtSec, 0.001f);
+            }
+            lastAz = orient[0];
+            lastPitch = orient[1];
+            lastRotNs = now;
+            haveLastRot = true;
+        }
+    }
+
+    @Override
+    public void onAccuracyChanged(Sensor sensor, int accuracy) {}
+
+    // =====================================================================================
+    //  Asset building
+    // =====================================================================================
+    private void releaseBitmaps() {
+        assetsReady = false;
+        recycle(gunBmp);
+        recycle(magBmp);
+        recycle(slideBmp);
+        recycle(flashBmp);
+        gunBmp = magBmp = slideBmp = flashBmp = null;
+    }
+
+    private static void recycle(Bitmap b) {
+        if (b != null && !b.isRecycled()) b.recycle();
+    }
+
+    private void buildAssets(int w, int h) {
+        releaseBitmaps();
+        sw = w;
+        sh = h;
+        cx = w * 0.5f;
+        cy = h * 0.5f;
+
+        Bitmap rawGun = decodeTrimmed("gun_body", 1280);
+        float gunAsp = rawGun != null ? rawGun.getHeight() / (float) rawGun.getWidth() : FB_GUN_H_OVER_W;
+        gw = Math.min(GUN_WIDTH_FRAC * w, GUN_MAX_HEIGHT_FRAC * h / gunAsp);
+        gh = gw * gunAsp;
+        gunX = GUN_RIGHT_FRAC * w - gw;
+        gunY = GUN_BOTTOM_FRAC * h - gh;
+        gunBmp = scaleOrFallback(rawGun, Math.round(gw), Math.round(gh), 0);
+
+        Bitmap rawMag = decodeTrimmed("gun_mag", 640);
+        float magAsp = rawMag != null ? rawMag.getWidth() / (float) rawMag.getHeight() : FB_MAG_W_OVER_H;
+        float mh = MAG_H * gh;
+        float mw = mh * magAsp;
+        magBmp = scaleOrFallback(rawMag, Math.round(mw), Math.round(mh), 1);
+        magLeft = MAG_CX * gw - magBmp.getWidth() / 2f;
+        magTop = MAG_BOTTOM * gh - magBmp.getHeight();
+
+        Bitmap rawSlide = decodeTrimmed("gun_slide", 1280);
+        float slAsp = rawSlide != null ? rawSlide.getHeight() / (float) rawSlide.getWidth() : FB_SLIDE_H_OVER_W;
+        float slW = SLIDE_W * gw;
+        slideBmp = scaleOrFallback(rawSlide, Math.round(slW), Math.round(slW * slAsp), 2);
+        slideLeft = SLIDE_X * gw;
+        slideTop = SLIDE_Y * gh;
+
+        Bitmap rawFlash = decodeTrimmed("muzzle_flash", 1024);
+        float flAsp = rawFlash != null ? rawFlash.getHeight() / (float) rawFlash.getWidth() : FB_FLASH_H_OVER_W;
+        float flW = FLASH_W * gw;
+        flashBmp = scaleOrFallback(rawFlash, Math.round(flW), Math.round(flW * flAsp), 3);
+
+        fireR = 0.115f * h;
+        fireCx = w * 0.915f;
+        fireCy = h * 0.70f;
+        reloadR = 0.088f * h;
+        reloadCx = w * 0.085f;
+        reloadCy = h * 0.74f;
+
+        magZoneLocal.set(MAGZONE_L * gw, MAGZONE_T * gh, MAGZONE_R * gw, MAGZONE_B * gh);
+        baseGunMatrix.reset();
+        baseGunMatrix.postRotate(GUN_BASE_ROT_DEG, RECOIL_PIV_X * gw, RECOIL_PIV_Y * gh);
+        baseGunMatrix.postTranslate(gunX, gunY);
+        baseGunMatrix.invert(gunInvMatrix);
+        baseGunMatrix.mapRect(magZone, magZoneLocal);
+
+        vignettePaint.setShader(new RadialGradient(cx, cy, Math.max(w, h) * 0.75f,
+                new int[]{0x00FF1010, 0x00FF1010, 0xDDFF1010}, new float[]{0f, 0.45f, 1f},
+                Shader.TileMode.CLAMP));
+
+        assetsReady = true;
+    }
+
+    private Bitmap decodeTrimmed(String name, int maxDim) {
+        int id = res.getIdentifier(name, "drawable", pkg);
+        if (id == 0) return null;
+        try {
+            BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            BitmapFactory.decodeResource(res, id, bounds);
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null;
+            int sample = 1;
+            while (Math.max(bounds.outWidth, bounds.outHeight) / (sample * 2) >= maxDim) sample *= 2;
+            BitmapFactory.Options o = new BitmapFactory.Options();
+            o.inScaled = false;
+            o.inSampleSize = sample;
+            o.inPreferredConfig = Bitmap.Config.ARGB_8888;
+            Bitmap raw = BitmapFactory.decodeResource(res, id, o);
+            if (raw == null) return null;
+            return trimTransparent(raw);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private static Bitmap trimTransparent(Bitmap src) {
+        if (!src.hasAlpha()) return src;
+        int w = src.getWidth(), h = src.getHeight();
+        int[] row = new int[w];
+        int minX = w, minY = h, maxX = -1, maxY = -1;
+        for (int y = 0; y < h; y++) {
+            src.getPixels(row, 0, w, 0, y, w, 1);
+            for (int x = 0; x < w; x++) {
+                if ((row[x] >>> 24) > 8) {
+                    if (x < minX) minX = x;
+                    if (x > maxX) maxX = x;
+                    if (y < minY) minY = y;
+                    if (y > maxY) maxY = y;
+                }
+            }
+        }
+        if (maxX < minX || maxY < minY) return src;
+        if (minX == 0 && minY == 0 && maxX == w - 1 && maxY == h - 1) return src;
+        Bitmap cropped = Bitmap.createBitmap(src, minX, minY, maxX - minX + 1, maxY - minY + 1);
+        if (cropped != src) src.recycle();
+        return cropped;
+    }
+
+    private Bitmap scaleOrFallback(Bitmap raw, int w, int h, int fallbackType) {
+        w = Math.max(1, w);
+        h = Math.max(1, h);
+        if (raw != null) {
+            try {
+                if (raw.getWidth() == w && raw.getHeight() == h) return raw;
+                Bitmap scaled = Bitmap.createScaledBitmap(raw, w, h, true);
+                if (scaled != raw) raw.recycle();
+                return scaled;
+            } catch (Throwable ignored) {}
+        }
+        return makeFallback(fallbackType, w, h);
+    }
+
+    private Bitmap makeFallback(int type, int w, int h) {
+        Bitmap b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(b);
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        Path path = new Path();
+        float W = w, H = h;
+        switch (type) {
+            case 0: {
+                p.setStyle(Paint.Style.FILL);
+                p.setColor(0xFF2A2F37);
+                c.drawRoundRect(new RectF(0.03f * W, 0.20f * H, 0.93f * W, 0.46f * H), 0.03f * W, 0.03f * W, p);
+                p.setColor(0xFF3C424C);
+                c.drawRoundRect(new RectF(0.03f * W, 0.20f * H, 0.93f * W, 0.28f * H), 0.03f * W, 0.03f * W, p);
+                path.moveTo(0.62f * W, 0.42f * H);
+                path.lineTo(0.93f * W, 0.42f * H);
+                path.lineTo(0.97f * W, 0.97f * H);
+                path.lineTo(0.76f * W, 0.97f * H);
+                path.close();
+                p.setColor(0xFF22262D);
+                c.drawPath(path, p);
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth(0.03f * H);
+                p.setColor(0xFF2A2F37);
+                c.drawRoundRect(new RectF(0.36f * W, 0.44f * H, 0.66f * W, 0.68f * H), 0.03f * W, 0.03f * W, p);
+                p.setColor(0xFF00E5FF);
+                p.setStrokeWidth(0.02f * H);
+                c.drawLine(0.15f * W, 0.40f * H, 0.80f * W, 0.35f * H, p);
+                p.setStyle(Paint.Style.FILL);
+                p.setShader(new RadialGradient(0.05f * W, 0.41f * H, 0.09f * H,
+                        new int[]{0xFFFFFFFF, 0xFF00E5FF, 0x0000E5FF}, new float[]{0f, 0.5f, 1f},
+                        Shader.TileMode.CLAMP));
+                c.drawCircle(0.05f * W, 0.41f * H, 0.09f * H, p);
+                p.setShader(null);
+                break;
+            }
+            case 1: {
+                p.setStyle(Paint.Style.FILL);
+                p.setColor(0xFF262B33);
+                c.drawRoundRect(new RectF(0.05f * W, 0.02f * H, 0.95f * W, 0.98f * H), 0.15f * W, 0.15f * W, p);
+                p.setColor(0xFF00E5FF);
+                c.drawRoundRect(new RectF(0.35f * W, 0.15f * H, 0.65f * W, 0.80f * H), 0.1f * W, 0.1f * W, p);
+                p.setColor(0xFFE0A030);
+                c.drawRect(0.25f * W, 0.03f * H, 0.75f * W, 0.07f * H, p);
+                break;
+            }
+            case 2: {
+                p.setStyle(Paint.Style.FILL);
+                p.setColor(0xFF343A44);
+                c.drawRoundRect(new RectF(0.02f * W, 0.35f * H, 0.98f * W, 0.85f * H), 0.04f * W, 0.04f * W, p);
+                p.setColor(0xFF1C2026);
+                for (int i = 0; i < 14; i++) {
+                    c.drawRect((0.08f + i * 0.05f) * W, 0.28f * H, (0.105f + i * 0.05f) * W, 0.36f * H, p);
+                }
+                c.drawRoundRect(new RectF(0.55f * W, 0.02f * H, 0.72f * W, 0.35f * H), 0.02f * W, 0.02f * W, p);
+                p.setColor(0xFF00E5FF);
+                c.drawRect(0.58f * W, 0.08f * H, 0.69f * W, 0.22f * H, p);
+                c.drawRect(0.10f * W, 0.55f * H, 0.80f * W, 0.60f * H, p);
+                break;
+            }
+            case 3: {
+                p.setStyle(Paint.Style.FILL);
+                c.save();
+                float sy = (H / 2f) / W;
+                c.scale(1f, sy);
+                p.setShader(new RadialGradient(W, W, W,
+                        new int[]{0xFFFFFFFF, 0xCC66F0FF, 0x5500B0FF, 0x000070FF},
+                        new float[]{0f, 0.18f, 0.55f, 1f}, Shader.TileMode.CLAMP));
+                c.drawCircle(W, W, W, p);
+                p.setShader(null);
+                c.restore();
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeCap(Paint.Cap.ROUND);
+                p.setColor(0xCCFFFFFF);
+                p.setStrokeWidth(Math.max(2f, 0.02f * H));
+                float[] ang = {-0.6f, -0.3f, 0f, 0.3f, 0.6f};
+                for (float a : ang) {
+                    c.drawLine(W * 0.98f, H * 0.5f, W * 0.98f - (float) Math.cos(a) * W * 0.95f,
+                            H * 0.5f + (float) Math.sin(a) * H * 0.9f * 0.5f, p);
+                }
+                break;
+            }
+            default:
+                break;
+        }
+        return b;
+    }
+
+    // =====================================================================================
+    //  Input
+    // =====================================================================================
+    private boolean inMagZone(float x, float y) {
+        if (!assetsReady) return false;
+        touchPts[0] = x;
+        touchPts[1] = y;
+        gunInvMatrix.mapPoints(touchPts);
+        return magZoneLocal.contains(touchPts[0], touchPts[1]);
+    }
+
+    @Override
+    public boolean onTouchEvent(MotionEvent e) {
+        if (!inputEnabled) return false;
+        int action = e.getActionMasked();
+        int idx = e.getActionIndex();
+        switch (action) {
+            case MotionEvent.ACTION_DOWN:
+            case MotionEvent.ACTION_POINTER_DOWN: {
+                float x = e.getX(idx), y = e.getY(idx);
+                int id = e.getPointerId(idx);
+                if (gameOver) {
+                    restartRequested = true;
+                    return true;
+                }
+                if (inCircle(x, y, fireCx, fireCy, fireR * 1.2f)) {
+                    firePointer = id;
+                    fireHeld = true;
+                } else if (inCircle(x, y, reloadCx, reloadCy, reloadR * 1.25f)) {
+                    reloadRequested = true;
+                } else if (inMagZone(x, y)) {
+                    swipePointer = id;
+                    swipeStartY = y;
+                }
+                break;
+            }
+            case MotionEvent.ACTION_MOVE: {
+                if (swipePointer != -1) {
+                    int pi = e.findPointerIndex(swipePointer);
+                    if (pi >= 0) {
+                        float dy = e.getY(pi) - swipeStartY;
+                        float thr = Math.max(40f * density, sh * 0.06f);
+                        if (dy > thr) {
+                            swipeEject = true;
+                            swipePointer = -1;
+                        } else if (dy < -thr) {
+                            swipeInsert = true;
+                            swipePointer = -1;
+                        }
+                    }
+                }
+                break;
+            }
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_POINTER_UP:
+            case MotionEvent.ACTION_CANCEL: {
+                int id = e.getPointerId(idx);
+                if (action == MotionEvent.ACTION_CANCEL || id == firePointer) {
+                    fireHeld = false;
+                    firePointer = -1;
+                }
+                if (action == MotionEvent.ACTION_CANCEL || id == swipePointer) {
+                    swipePointer = -1;
+                }
+                if (action == MotionEvent.ACTION_UP) {
+                    fireHeld = false;
+                    firePointer = -1;
+                    swipePointer = -1;
+                }
+                break;
+            }
+            default:
+                break;
+        }
+        return true;
+    }
+
+    @Override
+    public boolean performClick() {
+        return super.performClick();
+    }
+
+    private static boolean inCircle(float x, float y, float cx, float cy, float r) {
+        float dx = x - cx, dy = y - cy;
+        return dx * dx + dy * dy <= r * r;
+    }
+
+    // =====================================================================================
+    //  Game logic
+    // =====================================================================================
+    private void resetGame() {
+        score = 0;
+        playerHp = PLAYER_MAX_HP;
+        pendingRemoteDamage = 0f;
+        pendingHitFx = false;
+        ammo = MAG_SIZE;
+        gunState = GunState.IDLE;
+        stateT = 0f;
+        manualReload = false;
+        fireCooldown = 0f;
+        triggerReleased = true;
+        recoil = 0f;
+        flashT = 0f;
+        magOffset = 0f;
+        magAlpha = 1f;
+        magRot = 0f;
+        rackOffset = 0f;
+        damageFlash = 0f;
+        gameOver = false;
+        gameOverT = 0f;
+        shakeMag = 0f;
+        scoreText = "SCORE 0";
+        for (int i = 0; i < MAX_PARTICLES; i++) plife[i] = 0f;
+        for (int i = 0; i < MAX_TRACERS; i++) tlife[i] = 0f;
+        for (int i = 0; i < MAX_MARKERS; i++) mklife[i] = 0f;
+        for (int i = 0; i < MAX_RINGS; i++) rglife[i] = 0f;
+        restartRequested = false;
+        resetRequested = false;
+        reloadRequested = false;
+        swipeEject = false;
+        swipeInsert = false;
+    }
+
+    private void update(float dt) {
+        time += dt;
+
+        if (resetRequested) {
+            resetGame();
+            return;
+        }
+
+        panSmooth += (rawPan - panSmooth) * 0.25f;
+        tiltSmooth += (rawTilt - tiltSmooth) * 0.25f;
+        float px = sw * 0.5f;
+        parX += panSmooth * dt * px;
+        parY += tiltSmooth * dt * px;
+        float decay = Math.max(0f, 1f - dt * 1.4f);
+        parX *= decay;
+        parY *= decay;
+        float lim = sw * 0.05f;
+        parX = clamp(parX, -lim, lim);
+        parY = clamp(parY, -lim, lim);
+        swayX = -parX * 0.35f;
+        swayY = -parY * 0.35f + (float) Math.sin(time * 1.7f) * 2f * density;
+
+        float remoteDmg = pendingRemoteDamage;
+        if (remoteDmg > 0f) {
+            pendingRemoteDamage = 0f;
+            applyDamageInternal(remoteDmg);
+        }
+        if (pendingHitFx) {
+            pendingHitFx = false;
+            float hx = pendingHitNormX * sw;
+            float hy = pendingHitNormY * sh;
+            boolean kill = pendingHitKill;
+            sparkBurst(hx, hy, 14, CYAN, 340f * density);
+            sparkBurst(hx, hy, 6, WHITE, 220f * density);
+            flashHitMarkT = 0.18f;
+            addMarker(hx, hy, kill);
+            if (kill) {
+                explode(hx, hy, 0.08f * sh);
+                if (sound != null) sound.play(SoundManager.EXPLODE);
+                vibrate(35);
+                addShake(13f * density);
+            } else if (sound != null) {
+                sound.play(SoundManager.HIT);
+            }
+        }
+
+        if (gameOver) {
+            gameOverT += dt;
+            if (restartRequested && gameOverT > 0.7f) {
+                restartRequested = false;
+                ShotListener l = shotListener;
+                if (l == null) resetGame();
+            }
+            updateEffects(dt);
+            return;
+        }
+
+        updateGun(dt);
+        updateEffects(dt);
+    }
+
+    private void applyDamageInternal(float dmg) {
+        if (gameOver) return;
+        playerHp = Math.max(0f, playerHp - dmg);
+        damageFlash = 1f;
+        addShake(10f * density);
+        if (sound != null) sound.play(SoundManager.DAMAGE);
+        vibrate(60);
+        if (playerHp <= 0f) {
+            gameOver = true;
+            gameOverT = 0f;
+            fireHeld = false;
+            vibrate(120);
+        }
+    }
+
+    private void updateGun(float dt) {
+        stateT += dt;
+        fireCooldown = Math.max(0f, fireCooldown - dt);
+        recoil *= (float) Math.exp(-dt * 13f);
+        if (recoil < 0.003f) recoil = 0f;
+        flashT = Math.max(0f, flashT - dt);
+
+        boolean reloadBtn = reloadRequested;
+        reloadRequested = false;
+        boolean sEject = swipeEject;
+        swipeEject = false;
+        boolean sInsert = swipeInsert;
+        swipeInsert = false;
+
+        switch (gunState) {
+            case IDLE:
+            case FIRING:
+            case EMPTY: {
+                if ((reloadBtn || sEject) && ammo < MAG_SIZE) {
+                    beginEject(sEject && !reloadBtn);
+                } else {
+                    handleTrigger();
+                    if (gunState == GunState.FIRING && stateT >= 0.09f) {
+                        gunState = ammo > 0 ? GunState.IDLE : GunState.EMPTY;
+                        stateT = 0f;
+                    }
+                }
+                break;
+            }
+            case MAG_OUT: {
+                if (stateT < 0.22f) {
+                    magOffset = smooth(stateT / 0.22f);
+                    magAlpha = 1f;
+                } else {
+                    float f = Math.min(1f, (stateT - 0.22f) / 0.40f);
+                    magOffset = 1f + f * f * 1.6f;
+                    magAlpha = 1f - f;
+                    magRot = f * 25f;
+                }
+                if (stateT > 0.62f) {
+                    if (manualReload) {
+                        if (sInsert || reloadBtn || stateT > 3.0f) beginInsert();
+                    } else if (stateT > 0.80f) {
+                        beginInsert();
+                    }
+                }
+                break;
+            }
+            case MAG_IN: {
+                float t = Math.min(1f, stateT / 0.30f);
+                float inv = 1f - t;
+                magOffset = 1f - (1f - inv * inv * inv);
+                magAlpha = 1f;
+                magRot = 0f;
+                if (stateT >= 0.30f) {
+                    magOffset = 0f;
+                    if (sound != null) sound.play(SoundManager.MAG_IN);
+                    vibrate(18);
+                    addShake(3f * density);
+                    gunState = GunState.SLIDE_RACK;
+                    stateT = 0f;
+                    if (sound != null) sound.play(SoundManager.SLIDE);
+                }
+                break;
+            }
+            case SLIDE_RACK: {
+                float u = Math.min(1f, stateT / 0.34f);
+                rackOffset = u < 0.45f ? smooth(u / 0.45f) : 1f - smooth((u - 0.45f) / 0.55f);
+                if (stateT >= 0.34f) {
+                    rackOffset = 0f;
+                    ammo = MAG_SIZE;
+                    gunState = GunState.IDLE;
+                    stateT = 0f;
+                    triggerReleased = true;
+                }
+                break;
+            }
+            default:
+                break;
+        }
+    }
+
+    private void beginEject(boolean manual) {
+        gunState = GunState.MAG_OUT;
+        stateT = 0f;
+        manualReload = manual;
+        magOffset = 0f;
+        magAlpha = 1f;
+        magRot = 0f;
+        ammo = 0;
+        if (sound != null) sound.play(SoundManager.MAG_OUT);
+        vibrate(15);
+        addShake(2.5f * density);
+    }
+
+    private void beginInsert() {
+        gunState = GunState.MAG_IN;
+        stateT = 0f;
+        magOffset = 1f;
+        magAlpha = 1f;
+        magRot = 0f;
+    }
+
+    private void handleTrigger() {
+        if (!fireHeld) {
+            triggerReleased = true;
+            return;
+        }
+        if (fireCooldown > 0f) return;
+        if (ammo > 0) {
+            shoot();
+            triggerReleased = false;
+        } else if (triggerReleased) {
+            if (sound != null) sound.play(SoundManager.EMPTY);
+            vibrate(8);
+            fireCooldown = 0.25f;
+            triggerReleased = false;
+            gunState = GunState.EMPTY;
+        }
+    }
+
+    private void shoot() {
+        ammo--;
+        gunState = GunState.FIRING;
+        stateT = 0f;
+        fireCooldown = FIRE_INTERVAL;
+        recoil = 1f;
+        flashT = FLASH_TIME;
+        flashScale = 0.85f + rnd.nextFloat() * 0.3f;
+        addShake(5f * density);
+        if (sound != null) sound.play(SoundManager.LASER);
+        vibrate(14);
+
+        buildGunMatrix();
+        pts[0] = MUZZLE_X * gw;
+        pts[1] = MUZZLE_Y * gh;
+        gunMatrix.mapPoints(pts);
+        muzzleX = pts[0];
+        muzzleY = pts[1];
+
+        float aimX = cx + (rnd.nextFloat() * 2f - 1f) * 1.5f * density;
+        float aimY = cy + (rnd.nextFloat() * 2f - 1f) * 1.5f * density;
+        addTracer(muzzleX, muzzleY, aimX, aimY);
+
+        int lockColor = detectedTargetColor;
+        ShotListener listener = shotListener;
+        if (listener != null) {
+            listener.onShotFired(aimX / Math.max(1f, sw), aimY / Math.max(1f, sh), ammo, lockColor);
+        }
+    }
+
+    private void updateEffects(float dt) {
+        damageFlash = Math.max(0f, damageFlash - dt * 1.8f);
+        flashHitMarkT = Math.max(0f, flashHitMarkT - dt);
+        shakeMag *= 0.88f;
+        if (shakeMag < 0.2f) {
+            shakeMag = 0f;
+            shakeX = 0f;
+            shakeY = 0f;
+        } else {
+            shakeX = (rnd.nextFloat() * 2f - 1f) * shakeMag;
+            shakeY = (rnd.nextFloat() * 2f - 1f) * shakeMag;
+        }
+
+        for (int i = 0; i < MAX_PARTICLES; i++) {
+            if (plife[i] <= 0f) continue;
+            plife[i] -= dt;
+            if (plife[i] <= 0f) continue;
+            ppx[i] += pvx[i] * dt;
+            ppy[i] += pvy[i] * dt;
+            if (ptype[i] == 2) {
+                pvx[i] *= 0.96f;
+                pvy[i] *= 0.96f;
+            } else {
+                pvx[i] *= 0.95f;
+                pvy[i] = pvy[i] * 0.95f + 380f * density * dt;
+            }
+        }
+        for (int i = 0; i < MAX_TRACERS; i++) if (tlife[i] > 0f) tlife[i] -= dt;
+        for (int i = 0; i < MAX_MARKERS; i++) {
+            if (mklife[i] > 0f) {
+                mklife[i] -= dt;
+                mky[i] -= 40f * density * dt;
+            }
+        }
+        for (int i = 0; i < MAX_RINGS; i++) if (rglife[i] > 0f) rglife[i] -= dt;
+    }
+
+    private void addShake(float mag) {
+        if (mag > shakeMag) shakeMag = mag;
+    }
+
+    private void addTracer(float x1, float y1, float x2, float y2) {
+        int i = tHead;
+        tHead = (tHead + 1) % MAX_TRACERS;
+        tx1[i] = x1; ty1[i] = y1; tx2[i] = x2; ty2[i] = y2;
+        tlife[i] = 0.12f;
+    }
+
+    private void addMarker(float x, float y, boolean kill) {
+        int i = mkHead;
+        mkHead = (mkHead + 1) % MAX_MARKERS;
+        mkx[i] = x; mky[i] = y; mklife[i] = 0.35f; mkKill[i] = kill;
+    }
+
+    private void addRing(float x, float y, float r) {
+        int i = rgHead;
+        rgHead = (rgHead + 1) % MAX_RINGS;
+        rgx[i] = x; rgy[i] = y; rgR[i] = r; rglife[i] = 0.45f;
+    }
+
+    private void emit(float x, float y, float vx, float vy, float life, float size, int color, int type) {
+        int i = pHead;
+        pHead = (pHead + 1) % MAX_PARTICLES;
+        ppx[i] = x; ppy[i] = y; pvx[i] = vx; pvy[i] = vy;
+        plife[i] = life; pmax[i] = life; psize[i] = size; pcolor[i] = color; ptype[i] = (byte) type;
+    }
+
+    private void sparkBurst(float x, float y, int n, int color, float speed) {
+        for (int k = 0; k < n; k++) {
+            float a = rnd.nextFloat() * 6.2832f;
+            float s = speed * (0.3f + rnd.nextFloat() * 0.7f);
+            emit(x, y, (float) Math.cos(a) * s, (float) Math.sin(a) * s,
+                    0.25f + rnd.nextFloat() * 0.25f, (1.5f + rnd.nextFloat() * 2f) * density, color, 0);
+        }
+    }
+
+    private void explode(float x, float y, float r) {
+        addRing(x, y, r * 2.4f);
+        sparkBurst(x, y, 26, ORANGE, 520f * density);
+        sparkBurst(x, y, 14, RED, 360f * density);
+        sparkBurst(x, y, 10, WHITE, 600f * density);
+        for (int k = 0; k < 10; k++) {
+            float a = rnd.nextFloat() * 6.2832f;
+            float s = 120f * density * rnd.nextFloat();
+            emit(x, y, (float) Math.cos(a) * s, (float) Math.sin(a) * s,
+                    0.5f + rnd.nextFloat() * 0.3f, (10f + rnd.nextFloat() * 14f) * density, 0x555555, 2);
+        }
+        for (int k = 0; k < 8; k++) {
+            float a = rnd.nextFloat() * 6.2832f;
+            float s = 200f * density * (0.4f + rnd.nextFloat());
+            emit(x, y, (float) Math.cos(a) * s, (float) Math.sin(a) * s,
+                    0.35f, (6f + rnd.nextFloat() * 8f) * density, ORANGE, 1);
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private void vibrate(int ms) {
+        if (!canVibrate || vibrator == null) return;
+        try {
+            if (Build.VERSION.SDK_INT >= 26) {
+                vibrator.vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE));
+            } else {
+                vibrator.vibrate(ms);
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private static float clamp(float v, float lo, float hi) {
+        return v < lo ? lo : (v > hi ? hi : v);
+    }
+
+    private static float smooth(float t) {
+        t = clamp(t, 0f, 1f);
+        return t * t * (3f - 2f * t);
+    }
+
+    // =====================================================================================
+    //  Rendering (zero allocations)
+    // =====================================================================================
+    private void buildGunMatrix() {
+        gunMatrix.reset();
+        gunMatrix.postRotate(GUN_BASE_ROT_DEG + recoil * RECOIL_ROT_DEG,
+                RECOIL_PIV_X * gw, RECOIL_PIV_Y * gh);
+        gunMatrix.postTranslate(gunX + recoil * RECOIL_BACK * gw + swayX,
+                gunY + recoil * RECOIL_DOWN * gw + swayY);
+    }
+
+    private static int argb(int rgb, float alpha) {
+        int a = (int) (255f * clamp(alpha, 0f, 1f));
+        return (a << 24) | (rgb & 0xFFFFFF);
+    }
+
+    private void render(Canvas c) {
+        if (!assetsReady || gunBmp == null) return;
+        c.drawColor(0, PorterDuff.Mode.CLEAR);
+
+        c.save();
+        c.translate(shakeX, shakeY);
+        drawTracers(c);
+        drawRings(c);
+        drawParticles(c);
+        drawGun(c);
+        drawMarkers(c);
+        c.restore();
+
+        if (inputEnabled) {
+            drawHud(c);
+        }
+
+        if (damageFlash > 0.01f) {
+            vignettePaint.setAlpha((int) (255f * Math.min(1f, damageFlash)));
+            c.drawRect(0f, 0f, sw, sh, vignettePaint);
+        }
+        if (gameOver && inputEnabled) drawGameOver(c);
+    }
+
+    private void drawTracers(Canvas c) {
+        stroke.setStrokeCap(Paint.Cap.ROUND);
+        for (int i = 0; i < MAX_TRACERS; i++) {
+            if (tlife[i] <= 0f) continue;
+            float a = tlife[i] / 0.12f;
+            stroke.setColor(argb(CYAN, 0.35f * a));
+            stroke.setStrokeWidth(9f * density);
+            c.drawLine(tx1[i], ty1[i], tx2[i], ty2[i], stroke);
+            stroke.setColor(argb(0x9FF6FF, 0.8f * a));
+            stroke.setStrokeWidth(4f * density);
+            c.drawLine(tx1[i], ty1[i], tx2[i], ty2[i], stroke);
+            stroke.setColor(argb(WHITE, a));
+            stroke.setStrokeWidth(1.6f * density);
+            c.drawLine(tx1[i], ty1[i], tx2[i], ty2[i], stroke);
+        }
+    }
+
+    private void drawRings(Canvas c) {
+        for (int i = 0; i < MAX_RINGS; i++) {
+            if (rglife[i] <= 0f) continue;
+            float f = 1f - rglife[i] / 0.45f;
+            float r = rgR[i] * (1f - (1f - f) * (1f - f));
+            fill.setColor(argb(ORANGE, 0.35f * (1f - f)));
+            c.drawCircle(rgx[i], rgy[i], r * 0.8f, fill);
+            stroke.setStrokeWidth((8f * (1f - f) + 1f) * density);
+            stroke.setColor(argb(0xFFD060, 0.9f * (1f - f)));
+            c.drawCircle(rgx[i], rgy[i], r, stroke);
+        }
+    }
+
+    private void drawParticles(Canvas c) {
+        for (int i = 0; i < MAX_PARTICLES; i++) {
+            if (plife[i] <= 0f) continue;
+            float f = plife[i] / pmax[i];
+            switch (ptype[i]) {
+                case 0:
+                    stroke.setColor(argb(pcolor[i], f));
+                    stroke.setStrokeWidth(psize[i]);
+                    c.drawLine(ppx[i], ppy[i], ppx[i] - pvx[i] * 0.03f, ppy[i] - pvy[i] * 0.03f, stroke);
+                    break;
+                case 1:
+                    fill.setColor(argb(pcolor[i], f));
+                    c.drawCircle(ppx[i], ppy[i], psize[i] * f, fill);
+                    break;
+                default:
+                    fill.setColor(argb(pcolor[i], 0.45f * f));
+                    c.drawCircle(ppx[i], ppy[i], psize[i] * (1.6f - f), fill);
+                    break;
+            }
+        }
+    }
+
+    private void drawMarkers(Canvas c) {
+        for (int i = 0; i < MAX_MARKERS; i++) {
+            if (mklife[i] <= 0f) continue;
+            float f = mklife[i] / 0.35f;
+            float s = (mkKill[i] ? 16f : 11f) * density * (1.3f - 0.3f * f);
+            stroke.setStrokeWidth((mkKill[i] ? 4f : 3f) * density);
+            stroke.setColor(argb(mkKill[i] ? 0xFF4040 : 0xFFFFFF, f));
+            float x = mkx[i], y = mky[i];
+            c.drawLine(x - s, y - s, x + s, y + s, stroke);
+            c.drawLine(x - s, y + s, x + s, y - s, stroke);
+        }
+    }
+
+    private void drawGun(Canvas c) {
+        buildGunMatrix();
+        c.save();
+        c.concat(gunMatrix);
+
+        if (magAlpha > 0.02f) {
+            c.save();
+            float dist = magOffset * MAG_TRAVEL * gh;
+            c.translate(magLeft + MAG_AX * dist, magTop + MAG_AY * dist);
+            if (magRot != 0f) c.rotate(magRot, magBmp.getWidth() / 2f, magBmp.getHeight() / 2f);
+            bmpPaint.setAlpha((int) (255f * magAlpha));
+            c.drawBitmap(magBmp, 0f, 0f, bmpPaint);
+            bmpPaint.setAlpha(255);
+            c.restore();
+        }
+
+        c.drawBitmap(gunBmp, 0f, 0f, bmpPaint);
+
+        float off = Math.max(rackOffset, recoil * 0.45f);
+        float sd = off * SLIDE_TRAVEL * gw;
+        c.drawBitmap(slideBmp, slideLeft + SLIDE_AX * sd, slideTop + SLIDE_AY * sd, bmpPaint);
+
+        if (flashT > 0f) {
+            float f = flashT / FLASH_TIME;
+            c.save();
+            c.translate(MUZZLE_X * gw, MUZZLE_Y * gh);
+            c.scale(flashScale, flashScale);
+            bmpPaint.setAlpha((int) (255f * Math.min(1f, f * 1.6f)));
+            c.drawBitmap(flashBmp, -flashBmp.getWidth(), -flashBmp.getHeight() / 2f, bmpPaint);
+            bmpPaint.setAlpha(255);
+            c.restore();
+        }
+        c.restore();
+    }
+
+    private String stateLabel() {
+        switch (gunState) {
+            case MAG_OUT:    return "EJECTING";
+            case MAG_IN:     return "LOADING";
+            case SLIDE_RACK: return "RACKING";
+            case EMPTY:      return "EMPTY";
+            default:         return "READY";
+        }
+    }
+
+    private void drawHud(Canvas c) {
+        float u = sh / 1080f;
+
+        int detColor = detectedTargetColor;
+        boolean enemyLocked = detColor > 0 && ((enemyColorMask & (1 << detColor)) != 0);
+        int ccol = enemyLocked ? 0xFFFF3B30 : 0xFF00E5FF;
+
+        float r1 = 0.024f * sh * (flashHitMarkT > 0f ? 1.25f : 1f);
+        stroke.setColor(ccol);
+        stroke.setStrokeWidth(2.5f * density);
+        c.drawCircle(cx, cy, r1, stroke);
+        float t0 = r1 * 0.55f, t1 = r1 * 1.6f;
+        c.drawLine(cx - t1, cy, cx - t0, cy, stroke);
+        c.drawLine(cx + t0, cy, cx + t1, cy, stroke);
+        c.drawLine(cx, cy - t1, cx, cy - t0, stroke);
+        c.drawLine(cx, cy + t0, cx, cy + t1, stroke);
+        fill.setColor(ccol);
+        c.drawCircle(cx, cy, 2.5f * density, fill);
+
+        text.setShadowLayer(4f * density, 0f, 1.5f * density, 0xCC000000);
+
+        float bx = 0.03f * sw, by = 0.05f * sh, bw = 0.22f * sw, bh = 0.03f * sh;
+        text.setTextAlign(Paint.Align.LEFT);
+        text.setTextSize(30f * u);
+        text.setColor(0xFFFFFFFF);
+        c.drawText("HP", bx, by - 6f * density, text);
+        fill.setColor(0x88000000);
+        c.drawRoundRect(bx - 3, by - 3, bx + bw + 3, by + bh + 3, 8f, 8f, fill);
+        float hpF = playerHp / PLAYER_MAX_HP;
+        fill.setColor(hpF > 0.35f ? 0xFF00E5FF : 0xFFFF3B30);
+        if (hpF > 0f) c.drawRoundRect(bx, by, bx + bw * hpF, by + bh, 6f, 6f, fill);
+
+        String rt = roomHudText;
+        if (!rt.isEmpty()) {
+            text.setTextAlign(Paint.Align.CENTER);
+            text.setTextSize(30f * u);
+            text.setColor(0xFF00E5FF);
+            c.drawText(rt, sw * 0.5f, 0.072f * sh, text);
+        }
+
+        if (detColor > 0 && detColor < TARGET_LABELS.length) {
+            text.setTextAlign(Paint.Align.CENTER);
+            text.setTextSize(24f * u);
+            text.setColor(enemyLocked ? 0xFFFF3B30 : 0xCCFFFFFF);
+            c.drawText(TARGET_LABELS[detColor], sw * 0.5f, cy + r1 + 34f * u, text);
+        }
+
+        text.setTextAlign(Paint.Align.RIGHT);
+        text.setTextSize(38f * u);
+        text.setColor(0xFFFFFFFF);
+        c.drawText(scoreText, sw * 0.97f, 0.075f * sh, text);
+
+        float pipW = 0.011f * sw, pipH = 0.03f * sh, gap = 0.004f * sw;
+        float total = MAG_SIZE * (pipW + gap) - gap;
+        float px0 = sw * 0.97f - total;
+        float py0 = 0.095f * sh;
+        for (int i = 0; i < MAG_SIZE; i++) {
+            fill.setColor(i < ammo ? 0xFF00E5FF : 0x44FFFFFF);
+            float x = px0 + i * (pipW + gap);
+            c.drawRect(x, py0, x + pipW, py0 + pipH, fill);
+        }
+        text.setTextSize(30f * u);
+        text.setColor(ammo <= 4 ? 0xFFFF3B30 : 0xFFFFFFFF);
+        c.drawText(ammoText[ammo], sw * 0.97f, py0 + pipH + 34f * u, text);
+
+        text.setTextAlign(Paint.Align.LEFT);
+        text.setTextSize(26f * u);
+        text.setColor(gunState == GunState.EMPTY ? 0xFFFF3B30 : 0xDDFFFFFF);
+        c.drawText(stateLabel(), bx, by + bh + 36f * u, text);
+
+        fill.setColor(fireHeld ? 0x99FF3B30 : 0x55FF3B30);
+        c.drawCircle(fireCx, fireCy, fireR, fill);
+        stroke.setColor(0xFFFF6B60);
+        stroke.setStrokeWidth(4f * density);
+        c.drawCircle(fireCx, fireCy, fireR, stroke);
+        text.setTextAlign(Paint.Align.CENTER);
+        text.setTextSize(34f * u);
+        text.setColor(0xFFFFFFFF);
+        c.drawText("FIRE", fireCx, fireCy + 12f * u, text);
+
+        boolean pulse = gunState == GunState.EMPTY && ((int) (time * 4f) & 1) == 0;
+        fill.setColor(pulse ? 0xAA00E5FF : 0x5500E5FF);
+        c.drawCircle(reloadCx, reloadCy, reloadR, fill);
+        stroke.setColor(0xFF66F0FF);
+        stroke.setStrokeWidth(3.5f * density);
+        c.drawCircle(reloadCx, reloadCy, reloadR, stroke);
+        text.setTextSize(24f * u);
+        c.drawText("RELOAD", reloadCx, reloadCy + 9f * u, text);
+
+        if (gunState == GunState.EMPTY && !gameOver) {
+            text.setTextSize(40f * u);
+            text.setColor(((int) (time * 3f) & 1) == 0 ? 0xFFFF3B30 : 0xFFFFFFFF);
+            c.drawText("RELOAD!", sw * 0.5f, sh * 0.62f, text);
+            text.setTextSize(24f * u);
+            text.setColor(0xCCFFFFFF);
+            c.drawText("tap RELOAD or swipe the magazine", sw * 0.5f, sh * 0.62f + 36f * u, text);
+        } else if (gunState == GunState.MAG_OUT && manualReload && stateT > 0.62f) {
+            text.setTextSize(28f * u);
+            text.setColor(0xFFFFFFFF);
+            c.drawText("swipe UP on the grip to insert a fresh cell", sw * 0.5f, sh * 0.62f, text);
+        }
+
+        String cs = cameraStatus;
+        if (!cs.isEmpty()) {
+            text.setTextAlign(Paint.Align.CENTER);
+            text.setTextSize(28f * u);
+            text.setColor(0xFFFFB020);
+            c.drawText(cs, sw * 0.5f, sh * 0.95f, text);
+        }
+
+        text.clearShadowLayer();
+    }
+
+    private void drawGameOver(Canvas c) {
+        float u = sh / 1080f;
+        float a = Math.min(1f, gameOverT / 0.6f);
+        fill.setColor(argb(0x000000, 0.6f * a));
+        c.drawRect(0f, 0f, sw, sh, fill);
+        text.setShadowLayer(4f * density, 0f, 1.5f * density, 0xCC000000);
+        text.setTextAlign(Paint.Align.CENTER);
+        text.setTextSize(96f * u);
+        text.setColor(argb(0xFF3B30, a));
+        c.drawText("ELIMINATED", sw * 0.5f, sh * 0.42f, text);
+        text.setTextSize(44f * u);
+        text.setColor(argb(0xFFFFFF, a));
+        c.drawText(scoreText, sw * 0.5f, sh * 0.54f, text);
+        if (gameOverT > 0.7f) {
+            text.setTextSize(34f * u);
+            text.setColor(argb(0x00E5FF, 0.6f + 0.4f * (float) Math.sin(time * 5f)));
+            c.drawText("WAITING FOR HOST RESET", sw * 0.5f, sh * 0.66f, text);
+        }
+        text.clearShadowLayer();
+    }
+}

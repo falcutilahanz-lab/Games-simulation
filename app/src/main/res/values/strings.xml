@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Laser Tag AR</string>
+    <string name="perm_title">Camera access needed</string>
+    <string name="perm_body">Laser Tag AR draws the game on top of your live camera feed. Please allow camera access to play.</string>
+    <string name="perm_denied_body">Camera permission was denied. Tap Retry to ask again.</string>
+    <string name="perm_blocked_body">Camera permission is blocked. Open Settings, enable Camera for this app, then come back.</string>
+    <string name="btn_retry">Retry</string>
+    <string name="btn_settings">Open Settings</string>
+
+    <string name="lobby_title">LASER TAG AR</string>
+    <string name="lobby_subtitle">Local Wi-Fi / Hotspot Multiplayer (no internet needed)</string>
+    <string name="hint_name">Your name</string>
+    <string name="hint_code">CODE</string>
+    <string name="hint_ip">Host IP (optional)</string>
+    <string name="btn_host">HOST ROOM</string>
+    <string name="btn_join">JOIN ROOM</string>
+    <string name="btn_practice">PRACTICE</string>
+    <string name="btn_connect">CONNECT</string>
+    <string name="btn_back">BACK</string>
+    <string name="btn_start_match">START MATCH</string>
+    <string name="btn_leave">LEAVE</string>
+    <string name="btn_lobby">LOBBY</string>
+</resources>
