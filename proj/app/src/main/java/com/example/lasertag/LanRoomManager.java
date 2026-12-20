@@ -313,7 +313,7 @@ public final class LanRoomManager {
         }
         out.append("  · SERIES ");
         first = true;
-        for (int team = 1; team <= 4; team++) {
+        for (int team = 1; team <= TEAM_WHITE; team++) {
             if (teamRoundWins[team] <= 0) continue;
             if (!first) out.append(" ");
             out.append(colorName(team)).append(" ").append(teamRoundWins[team]);
@@ -452,7 +452,7 @@ public final class LanRoomManager {
     }
 
     private boolean hasAtLeastTwoTeams() {
-        boolean[] present = new boolean[5];
+        boolean[] present = new boolean[9];
         int count = 0;
         synchronized (hostPlayers) {
             for (PlayerInfo p : hostPlayers) {
@@ -467,7 +467,7 @@ public final class LanRoomManager {
 
     private void checkLastTeamStanding() {
         if (!isHost || !roundInProgress || winCondition != WIN_LAST_TEAM_STANDING) return;
-        boolean[] aliveTeams = new boolean[5];
+        boolean[] aliveTeams = new boolean[9];
         int aliveCount = 0;
         int lastTeam = 0;
         synchronized (hostPlayers) {
@@ -483,8 +483,8 @@ public final class LanRoomManager {
     }
 
     private int highestScoringTeam() {
-        int[] scores = new int[5];
-        boolean[] present = new boolean[5];
+        int[] scores = new int[9];
+        boolean[] present = new boolean[9];
         synchronized (hostPlayers) {
             for (PlayerInfo p : hostPlayers) {
                 if (isValidTeam(p.teamId)) {
@@ -523,7 +523,7 @@ public final class LanRoomManager {
         out.append(isValidTeam(winnerTeam) ? colorName(winnerTeam) + " TEAM WINS" : "DRAW");
         out.append("\nSeries: ");
         boolean first = true;
-        for (int team = 1; team <= 4; team++) {
+        for (int team = 1; team <= TEAM_WHITE; team++) {
             if (teamRoundWins[team] > 0) {
                 if (!first) out.append("  ");
                 out.append(colorName(team)).append(" ").append(teamRoundWins[team]);
