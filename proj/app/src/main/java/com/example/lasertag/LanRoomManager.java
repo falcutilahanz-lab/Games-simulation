@@ -152,6 +152,7 @@ public final class LanRoomManager {
         final int id;
         final Socket socket;
         final BufferedWriter out;
+        final ExecutorService sendQueue = Executors.newSingleThreadExecutor();
         volatile boolean alive = true;
 
         ClientSession(int id, Socket socket, BufferedWriter out) {
@@ -162,7 +163,7 @@ public final class LanRoomManager {
 
         void send(String line) {
             if (!alive) return;
-            ioPool.execute(() -> {
+            sendQueue.execute(() -> {
                 try {
                     synchronized (out) {
                         out.write(line);
@@ -177,6 +178,7 @@ public final class LanRoomManager {
 
         void close() {
             alive = false;
+            sendQueue.shutdownNow();
             try { socket.close(); } catch (IOException ignored) {}
         }
     }
@@ -259,6 +261,39 @@ public final class LanRoomManager {
 
     public int getPlayerCount() {
         synchronized (cachedPlayers) { return cachedPlayers.size(); }
+    }
+
+    /** Compact live team scoreboard for the in-game HUD. */
+    public String getScoreboardText() {
+        int[] scores = new int[5];
+        boolean[] present = new boolean[5];
+        synchronized (cachedPlayers) {
+            for (PlayerInfo p : cachedPlayers) {
+                if (isValidTeam(p.teamId)) {
+                    present[p.teamId] = true;
+                    scores[p.teamId] += p.score;
+                }
+            }
+        }
+        StringBuilder out = new StringBuilder("ROUND ").append(currentRound).append("/").append(bestOfRounds).append("  ");
+        boolean first = true;
+        for (int team = 1; team <= 4; team++) {
+            if (!present[team]) continue;
+            if (!first) out.append(" | ");
+            out.append(colorName(team)).append(" ").append(scores[team]);
+            first = false;
+        }
+        out.append("  · SERIES ");
+        first = true;
+        for (int team = 1; team <= 4; team++) {
+            if (teamRoundWins[team] <= 0) continue;
+            if (!first) out.append(" ");
+            out.append(colorName(team)).append(" ").append(teamRoundWins[team]);
+            first = false;
+        }
+        if (first) out.append("0");
+        if (winCondition == WIN_HIGHEST_SCORE) out.append("  · ").append(roundSecondsRemaining).append("s");
+        return out.toString();
     }
 
     public List<PlayerInfo> getPlayersSnapshot() {
@@ -789,10 +824,12 @@ public final class LanRoomManager {
             }
         } else if (line.startsWith("ROUNDSTART|")) {
             currentRound = parseIntSafe(line.substring(11), 1);
+            roundSecondsRemaining = ROUND_DURATION_SECONDS;
             roundInProgress = true;
             main.post(() -> listener.onRoundStarted(currentRound, bestOfRounds, winCondition));
         } else if (line.startsWith("TICK|")) {
             int seconds = parseIntSafe(line.substring(5), 0);
+            roundSecondsRemaining = seconds;
             main.post(() -> listener.onRoundStatus("ROUND " + currentRound + "/" + bestOfRounds
                     + " · " + seconds + "s remaining"));
         } else if (line.startsWith("ROUNDEND|")) {
