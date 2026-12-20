@@ -137,7 +137,7 @@ final class VX9SpriteAnimator {
             case "fire": return new int[]{17,17,17,17,17,33,33,33,50,17};
             case "reload": return new int[]{133,117,183,183,200,200,267,150,67,150,150,33};
             case "rack": return new int[]{50,83,67,67,50,67,67,50,50,17};
-            case "empty": return new int[]{17,17,17,17,17,33,33,33,50,17,50,50};
+            case "empty": return new int[]{17,17,17,17,17,33,33,33,50,83,167,17};
             default: return new int[0];
         }
     }
