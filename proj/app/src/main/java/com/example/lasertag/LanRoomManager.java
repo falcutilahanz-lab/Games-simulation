@@ -345,6 +345,10 @@ public final class LanRoomManager {
         bestOfRounds = Math.max(1, Math.min(15, bestOf));
         if (bestOfRounds % 2 == 0) bestOfRounds++;
         winCondition = condition == WIN_HIGHEST_SCORE ? WIN_HIGHEST_SCORE : WIN_LAST_TEAM_STANDING;
+        if (winCondition == WIN_LAST_TEAM_STANDING && !hasAtLeastTwoTeams()) {
+            postStatus("Assign players to at least two teams before starting.");
+            return;
+        }
         currentRound = 1;
         for (int i = 0; i < teamRoundWins.length; i++) teamRoundWins[i] = 0;
         matchFinished = false;
@@ -417,6 +421,20 @@ public final class LanRoomManager {
             };
             main.postDelayed(nextRoundRunnable, NEXT_ROUND_DELAY_MS);
         }
+    }
+
+    private boolean hasAtLeastTwoTeams() {
+        boolean[] present = new boolean[5];
+        int count = 0;
+        synchronized (hostPlayers) {
+            for (PlayerInfo p : hostPlayers) {
+                if (isValidTeam(p.teamId) && !present[p.teamId]) {
+                    present[p.teamId] = true;
+                    count++;
+                }
+            }
+        }
+        return count >= 2;
     }
 
     private void checkLastTeamStanding() {
