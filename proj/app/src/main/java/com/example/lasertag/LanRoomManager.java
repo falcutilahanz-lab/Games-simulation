@@ -232,7 +232,8 @@ public final class LanRoomManager {
         if (isHost) {
             boolean changed = false;
             synchronized (hostPlayers) {
-                for (PlayerInfo p : hostPlayers) {
+                for (int i = 0; i < hostPlayers.size(); i++) {
+                    PlayerInfo p = hostPlayers.get(i);
                     if (p.id != localPlayerId) continue;
                     boolean colorTaken = false;
                     for (PlayerInfo other : hostPlayers) {
@@ -242,10 +243,11 @@ public final class LanRoomManager {
                         }
                     }
                     if (!colorTaken) {
-                        p.teamId = preferredTeamId;
-                        p.colorId = preferredColorId;
-                        localTeamId = p.teamId;
-                        localColorId = p.colorId;
+                        PlayerInfo updated = new PlayerInfo(p.id, p.name, preferredColorId,
+                                preferredTeamId, p.hp, p.score, p.hits);
+                        hostPlayers.set(i, updated);
+                        localTeamId = updated.teamId;
+                        localColorId = updated.colorId;
                         changed = true;
                     } else {
                         postStatus("That color is already being used. Choose another color.");
@@ -418,9 +420,9 @@ public final class LanRoomManager {
                 } else if (line.startsWith("UPDATE|")) {
                     String[] update = line.split("\\|");
                     if (update.length >= 3) {
-                        int requestedTeam = parseIntSafe(update[1], TEAM_A);
-                        int requestedColor = parseIntSafe(update[2], COLOR_NONE);
-                        applyRemoteSelection(session, requestedTeam, requestedColor);
+                        int updatedTeam = parseIntSafe(update[1], TEAM_A);
+                        int updatedColor = parseIntSafe(update[2], COLOR_NONE);
+                        applyRemoteSelection(session, updatedTeam, updatedColor);
                     }
                 } else if (line.equals("RESET")) {
                     resetMatch();
