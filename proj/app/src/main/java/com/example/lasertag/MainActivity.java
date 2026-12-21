@@ -139,7 +139,6 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
             showRoomGroup(true);
             roomManager.setPreferredTeamId(selectedTeamId);
             roomManager.setPreferredColorId(selectedTeamColor);
-        roomManager.setPreferredTeamId(selectedTeamId);
             roomManager.hostRoom(getNameInput());
         });
 
@@ -186,10 +185,7 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
         btnToggleHitMode.setOnClickListener(v -> {
             requireColorMatch = !requireColorMatch;
             roomManager.setRequireColorMatch(requireColorMatch);
-            btnSelectTeam.setText("TEAM: " + LanRoomManager.teamName(selectedTeamId));
-        btnSelectTeamColor.setText("MARKER COLOR: " + LanRoomManager.colorName(selectedTeamColor));
-        btnToggleHitMode.setText(requireColorMatch ? "HIT: COLOR BADGE" : "HIT: FREE TEST");
-        btnSelectTeamColor.setText("TEAM COLOR: " + LanRoomManager.colorName(selectedTeamColor));
+            btnToggleHitMode.setText(requireColorMatch ? "HIT: COLOR BADGE" : "HIT: FREE TEST");
             saveSettings();
         });
 
@@ -245,6 +241,7 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
             selectedTeamColor = LanRoomManager.COLOR_CYAN;
         }
         roomManager.setPreferredColorId(selectedTeamColor);
+        roomManager.setPreferredTeamId(selectedTeamId);
         shotDamage = prefs.getInt("shot_damage", 25);
         if (shotDamage != 20 && shotDamage != 25 && shotDamage != 50) shotDamage = 25;
         sfxEnabled = prefs.getBoolean("sfx_enabled", true);
@@ -254,6 +251,8 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
         roomManager.setShotDamage(shotDamage);
         gameView.setSfxEnabled(sfxEnabled);
         gameView.setVibrateEnabled(vibrateEnabled);
+        btnSelectTeam.setText("TEAM: " + LanRoomManager.teamName(selectedTeamId));
+        btnSelectTeamColor.setText("MARKER COLOR: " + LanRoomManager.colorName(selectedTeamColor));
         btnToggleHitMode.setText(requireColorMatch ? "HIT: COLOR BADGE" : "HIT: FREE TEST");
         btnToggleDamage.setText("DMG: " + shotDamage);
         btnToggleSfx.setText(sfxEnabled ? "SFX: ON" : "SFX: OFF");
