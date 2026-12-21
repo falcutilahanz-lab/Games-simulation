@@ -193,6 +193,7 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
     private volatile int detectedTargetColor = LanRoomManager.COLOR_NONE;
     private int candidateTargetColor = LanRoomManager.COLOR_NONE;
     private int candidateColorFrames = 0;
+    private int targetMissFrames = 0;
     private volatile String roomHudText = "";
 
     private float damageFlash = 0f;
@@ -580,23 +581,41 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
                             }
                         }
 
-                        // Reject weak or mixed-color patches instead of guessing from an average.
-                        boolean confident = bestVotes >= 24
-                                && bestVotes >= samples * 0.18f
-                                && bestVotes >= secondVotes * 1.35f;
+                        // Require a clear majority so scenery and mixed edges do not create locks.
+                        boolean confident = bestVotes >= 22
+                                && bestVotes >= samples * 0.20f
+                                && bestVotes >= secondVotes * 1.50f;
                         int candidate = confident ? bestColor : LanRoomManager.COLOR_NONE;
 
+                        // Keep a valid lock briefly through camera motion, but do not switch
+                        // directly to a different color until that color is stable for 3 samples.
                         if (candidate == LanRoomManager.COLOR_NONE) {
                             candidateTargetColor = LanRoomManager.COLOR_NONE;
                             candidateColorFrames = 0;
-                            detectedTargetColor = LanRoomManager.COLOR_NONE;
+                            if (detectedTargetColor != LanRoomManager.COLOR_NONE) {
+                                targetMissFrames++;
+                                if (targetMissFrames >= 3) {
+                                    detectedTargetColor = LanRoomManager.COLOR_NONE;
+                                    targetMissFrames = 0;
+                                }
+                            } else {
+                                targetMissFrames = 0;
+                            }
+                        } else if (candidate == detectedTargetColor) {
+                            candidateTargetColor = candidate;
+                            candidateColorFrames = 0;
+                            targetMissFrames = 0;
                         } else if (candidate == candidateTargetColor) {
                             candidateColorFrames++;
-                            if (candidateColorFrames >= 2) detectedTargetColor = candidate;
+                            targetMissFrames = 0;
+                            if (candidateColorFrames >= 3) {
+                                detectedTargetColor = candidate;
+                                candidateColorFrames = 0;
+                            }
                         } else {
                             candidateTargetColor = candidate;
                             candidateColorFrames = 1;
-                            detectedTargetColor = LanRoomManager.COLOR_NONE;
+                            targetMissFrames = 0;
                         }
                     }
                 }
@@ -628,13 +647,15 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
         }
         if (hue < 0f) hue += 360f;
 
-        if (hue < 12f || hue >= 345f) return LanRoomManager.COLOR_RED;
-        if (hue < 38f) return LanRoomManager.COLOR_ORANGE;
+        // Boundaries are tuned around the app's actual marker colors:
+        // red, orange, yellow, green, cyan, blue, purple and pink.
+        if (hue < 10f || hue >= 345f) return LanRoomManager.COLOR_RED;
+        if (hue < 40f) return LanRoomManager.COLOR_ORANGE;
         if (hue < 68f) return LanRoomManager.COLOR_YELLOW;
         if (hue < 165f) return LanRoomManager.COLOR_GREEN;
-        if (hue < 205f) return LanRoomManager.COLOR_CYAN;
-        if (hue < 255f) return LanRoomManager.COLOR_BLUE;
-        if (hue < 315f) return LanRoomManager.COLOR_PURPLE;
+        if (hue < 202f) return LanRoomManager.COLOR_CYAN;
+        if (hue < 250f) return LanRoomManager.COLOR_BLUE;
+        if (hue < 310f) return LanRoomManager.COLOR_PURPLE;
         return LanRoomManager.COLOR_PINK;
     }
 
