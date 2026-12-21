@@ -79,14 +79,20 @@ public final class LanRoomManager {
         public final int teamId;
         public int hp;
         public int score;
+        public int hits;
 
         public PlayerInfo(int id, String name, int colorId, int teamId, int hp, int score) {
+            this(id, name, colorId, teamId, hp, score, 0);
+        }
+
+        public PlayerInfo(int id, String name, int colorId, int teamId, int hp, int score, int hits) {
             this.id = id;
             this.name = name;
             this.colorId = colorId;
             this.teamId = teamId;
             this.hp = hp;
             this.score = score;
+            this.hits = hits;
         }
     }
 
@@ -96,6 +102,7 @@ public final class LanRoomManager {
         void onMatchStarted();
         void onDamageTaken(int amount, int newHp);
         void onShotResult(boolean hit, boolean killed, int myScore);
+        void onMatchEnded(int winningTeamId);
         void onMatchReset();
         void onDisconnected(String reason);
     }
@@ -114,6 +121,7 @@ public final class LanRoomManager {
     private volatile int preferredTeamId = TEAM_A;
     private volatile int localTeamId = TEAM_A;
     private volatile int localScore = 0;
+    private volatile boolean matchFinished = false;
     private volatile String localIp = "";
     private volatile int shotDamage = SHOT_DAMAGE;
     private volatile boolean requireColorMatch = true;
@@ -267,6 +275,7 @@ public final class LanRoomManager {
     public void startMatchAsHost() {
         if (!active || !isHost) return;
         resetHostMatchState();
+        matchFinished = false;
         broadcastToAll("START");
         broadcastRoster();
         main.post(listener::onMatchStarted);
@@ -276,6 +285,7 @@ public final class LanRoomManager {
         if (!active) return;
         if (isHost) {
             resetHostMatchState();
+            matchFinished = false;
             broadcastToAll("RESET");
             broadcastRoster();
             main.post(listener::onMatchReset);
@@ -289,6 +299,7 @@ public final class LanRoomManager {
             for (PlayerInfo p : hostPlayers) {
                 p.hp = MAX_HP;
                 p.score = 0;
+                p.hits = 0;
             }
         }
         localScore = 0;
@@ -448,7 +459,7 @@ public final class LanRoomManager {
                     break;
                 }
             }
-            if (shooter == null || shooter.hp <= 0) return;
+            if (matchFinished || shooter == null || shooter.hp <= 0) return;
             for (PlayerInfo p : hostPlayers) {
                 if (p.id != shooterId && p.teamId != shooter.teamId && p.hp > 0) {
                     if (!needColor || p.colorId == targetColorId) {
@@ -462,6 +473,7 @@ public final class LanRoomManager {
             target.hp = Math.max(0, target.hp - dmg);
             boolean killed = target.hp == 0;
             shooter.score += killed ? 100 : dmg;
+            shooter.hits += 1;
 
             int newHp = target.hp;
             int newScore = shooter.score;
@@ -480,6 +492,21 @@ public final class LanRoomManager {
             if (shooterId == localPlayerId) {
                 main.post(() -> listener.onShotResult(true, killed, newScore));
             }
+
+            boolean teamAAlive = false;
+            boolean teamBAlive = false;
+            for (PlayerInfo p : hostPlayers) {
+                if (p.hp > 0) {
+                    if (p.teamId == TEAM_A) teamAAlive = true;
+                    else if (p.teamId == TEAM_B) teamBAlive = true;
+                }
+            }
+            if (!teamAAlive || !teamBAlive) {
+                matchFinished = true;
+                int winner = teamAAlive ? TEAM_A : TEAM_B;
+                broadcastToAll("END|" + winner);
+                main.post(() -> listener.onMatchEnded(winner));
+            }
         }
         broadcastRoster();
     }
@@ -495,7 +522,8 @@ public final class LanRoomManager {
                   .append(p.colorId).append(',')
                   .append(p.teamId).append(',')
                   .append(p.hp).append(',')
-                  .append(p.score);
+                  .append(p.score).append(',')
+                  .append(p.hits);
             }
         }
         broadcastToAll(sb.toString());
@@ -512,7 +540,7 @@ public final class LanRoomManager {
             cachedPlayers.clear();
             synchronized (hostPlayers) {
                 for (PlayerInfo p : hostPlayers) {
-                    cachedPlayers.add(new PlayerInfo(p.id, p.name, p.colorId, p.teamId, p.hp, p.score));
+                    cachedPlayers.add(new PlayerInfo(p.id, p.name, p.colorId, p.teamId, p.hp, p.score, p.hits));
                 }
             }
         }
@@ -633,7 +661,13 @@ public final class LanRoomManager {
             parseRoster(line.substring(7));
             postLobby();
         } else if (line.equals("START")) {
+            matchFinished = false;
             main.post(listener::onMatchStarted);
+        } else if (line.startsWith("END|")) {
+            String[] p = line.split("\\|");
+            int winner = p.length >= 2 ? parseIntSafe(p[1], TEAM_A) : TEAM_A;
+            matchFinished = true;
+            main.post(() -> listener.onMatchEnded(winner));
         } else if (line.startsWith("DMG|")) {
             String[] p = line.split("\\|");
             if (p.length >= 5) {
@@ -657,6 +691,7 @@ public final class LanRoomManager {
             }
         } else if (line.equals("RESET")) {
             localScore = 0;
+            matchFinished = false;
             main.post(listener::onMatchReset);
         }
     }
@@ -675,7 +710,8 @@ public final class LanRoomManager {
                             parseIntSafe(f[2], COLOR_NONE),
                             parseIntSafe(f[3], TEAM_A),
                             parseIntSafe(f[4], MAX_HP),
-                            parseIntSafe(f[5], 0)
+                            parseIntSafe(f[5], 0),
+                            f.length >= 7 ? parseIntSafe(f[6], 0) : 0
                     ));
                 }
             }
@@ -720,6 +756,7 @@ public final class LanRoomManager {
         roomCode = "";
         localPlayerId = -1;
         localColorId = COLOR_NONE;
+        matchFinished = false;
 
         for (ClientSession s : sessions) s.close();
         sessions.clear();
