@@ -448,8 +448,18 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
                 .setTitle("Choose a player")
                 .setItems(playerNames, (dialog, which) -> {
                     LanRoomManager.PlayerInfo selected = roster.get(which);
-                    String[] teams = {"🔴 Red Team", "🟢 Green Team"};
-                    int[] teamIds = {LanRoomManager.COLOR_RED, LanRoomManager.COLOR_GREEN};
+                    String[] teams = {
+                            "🔴 Red Team", "🟢 Green Team", "🔵 Blue/Cyan Team",
+                            "🟡 Yellow Team", "🟣 Purple Team", "🟠 Orange Team",
+                            "🩷 Pink Team", "⚫ Black Team", "⚪ White Team"
+                    };
+                    int[] teamIds = {
+                            LanRoomManager.COLOR_RED, LanRoomManager.COLOR_GREEN,
+                            LanRoomManager.COLOR_CYAN, LanRoomManager.COLOR_YELLOW,
+                            LanRoomManager.TEAM_PURPLE, LanRoomManager.TEAM_ORANGE,
+                            LanRoomManager.TEAM_PINK, LanRoomManager.TEAM_BLACK,
+                            LanRoomManager.TEAM_WHITE
+                    };
                     new AlertDialog.Builder(this)
                             .setTitle("Assign " + selected.name + " to")
                             .setItems(teams, (teamDialog, teamIndex) ->
@@ -477,62 +487,93 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
         if (greenTeamList == null || redTeamList == null) return;
         greenTeamList.removeAllViews();
         redTeamList.removeAllViews();
-        int greenCount = 0, redCount = 0;
-        for (LanRoomManager.PlayerInfo player : players) {
-            if (player.teamId == LanRoomManager.COLOR_GREEN) greenCount++;
-            else redCount++;
-        }
-        addTeamHeader(greenTeamList, "GREEN TEAM", greenCount, Color.rgb(42, 235, 132));
-        addTeamHeader(redTeamList, "RED TEAM", redCount, Color.rgb(255, 76, 105));
-        for (LanRoomManager.PlayerInfo player : players) {
-            boolean green = player.teamId == LanRoomManager.COLOR_GREEN;
-            LinearLayout parent = green ? greenTeamList : redTeamList;
-            int accent = green ? Color.rgb(42, 235, 132) : Color.rgb(255, 76, 105);
-            LinearLayout card = new LinearLayout(this);
-            card.setGravity(Gravity.CENTER_VERTICAL);
-            card.setOrientation(LinearLayout.HORIZONTAL);
-            card.setPadding(dp(12), dp(10), dp(12), dp(10));
-            card.setBackground(lobbyShape(Color.rgb(17, 29, 36), accent));
-            LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(-1, dp(62));
-            cardParams.topMargin = dp(7);
-            parent.addView(card, cardParams);
 
-            String name = player.name == null ? "?" : player.name.trim();
-            TextView avatar = new TextView(this);
-            avatar.setText(name.isEmpty() ? "?" : name.substring(0, 1).toUpperCase());
-            avatar.setTextColor(accent);
-            avatar.setTextSize(17);
-            avatar.setTypeface(Typeface.DEFAULT_BOLD);
-            avatar.setGravity(Gravity.CENTER);
-            avatar.setBackground(lobbyShape(Color.TRANSPARENT, accent));
-            card.addView(avatar, new LinearLayout.LayoutParams(dp(40), dp(40)));
+        int[] teamIds = {
+                LanRoomManager.COLOR_RED, LanRoomManager.COLOR_GREEN,
+                LanRoomManager.COLOR_CYAN, LanRoomManager.COLOR_YELLOW,
+                LanRoomManager.TEAM_PURPLE, LanRoomManager.TEAM_ORANGE,
+                LanRoomManager.TEAM_PINK, LanRoomManager.TEAM_BLACK,
+                LanRoomManager.TEAM_WHITE
+        };
+        LinearLayout[] columns = {greenTeamList, redTeamList};
+        for (int i = 0; i < teamIds.length; i++) {
+            final int teamId = teamIds[i];
+            LinearLayout parent = columns[i % 2];
+            int accent = LanRoomManager.colorHex(teamId);
+            int count = 0;
+            for (LanRoomManager.PlayerInfo player : players) {
+                if (player.teamId == teamId) count++;
+            }
+            if (count == 0) continue;
 
-            TextView playerName = new TextView(this);
-            playerName.setText(name + (player.id == localId ? "  (YOU)" : ""));
-            playerName.setTextColor(Color.WHITE);
-            playerName.setTextSize(16);
-            playerName.setSingleLine(true);
-            playerName.setEllipsize(TextUtils.TruncateAt.END);
-            playerName.setPadding(dp(12), 0, dp(8), 0);
-            card.addView(playerName, new LinearLayout.LayoutParams(0, -2, 1f));
+            LinearLayout group = new LinearLayout(this);
+            group.setOrientation(LinearLayout.VERTICAL);
+            group.setPadding(dp(8), dp(8), dp(8), dp(8));
+            group.setBackground(lobbyShape(Color.rgb(17, 29, 36), accent));
+            LinearLayout.LayoutParams groupParams = new LinearLayout.LayoutParams(-1, -2);
+            groupParams.topMargin = dp(8);
+            parent.addView(group, groupParams);
+            addTeamHeader(group, LanRoomManager.colorName(teamId) + " TEAM", count, accent);
 
-            TextView status = new TextView(this);
-            status.setText(player.id == localId ? "YOU" : "PLAYER");
-            status.setTextColor(accent);
-            status.setTextSize(10);
-            status.setTypeface(Typeface.DEFAULT_BOLD);
-            card.addView(status);
-            if (isHost) {
-                card.setOnClickListener(v -> {
-                    String[] labels = {"GREEN TEAM", "RED TEAM"};
-                    int[] ids = {LanRoomManager.COLOR_GREEN, LanRoomManager.COLOR_RED};
-                    new AlertDialog.Builder(this).setTitle("Move " + name)
-                            .setItems(labels, (dialog, which) ->
-                                    roomManager.assignPlayerTeam(player.id, ids[which]))
-                            .setNegativeButton("CANCEL", null).show();
-                });
+            for (LanRoomManager.PlayerInfo player : players) {
+                if (player.teamId != teamId) continue;
+                final int playerId = player.id;
+                String name = player.name == null ? "?" : player.name.trim();
+                LinearLayout card = new LinearLayout(this);
+                card.setGravity(Gravity.CENTER_VERTICAL);
+                card.setOrientation(LinearLayout.HORIZONTAL);
+                card.setPadding(dp(8), dp(7), dp(8), dp(7));
+                card.setBackground(lobbyShape(Color.rgb(17, 29, 36), accent));
+                LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(-1, dp(54));
+                cardParams.topMargin = dp(6);
+                group.addView(card, cardParams);
+
+                TextView avatar = new TextView(this);
+                avatar.setText(name.isEmpty() ? "?" : name.substring(0, 1).toUpperCase());
+                avatar.setTextColor(accent);
+                avatar.setTextSize(16);
+                avatar.setTypeface(Typeface.DEFAULT_BOLD);
+                avatar.setGravity(Gravity.CENTER);
+                avatar.setBackground(lobbyShape(Color.TRANSPARENT, accent));
+                card.addView(avatar, new LinearLayout.LayoutParams(dp(36), dp(36)));
+
+                TextView playerName = new TextView(this);
+                playerName.setText(name + (playerId == localId ? "  (YOU)" : ""));
+                playerName.setTextColor(Color.WHITE);
+                playerName.setTextSize(14);
+                playerName.setSingleLine(true);
+                playerName.setEllipsize(TextUtils.TruncateAt.END);
+                playerName.setPadding(dp(10), 0, dp(6), 0);
+                card.addView(playerName, new LinearLayout.LayoutParams(0, -2, 1f));
+
+                TextView status = new TextView(this);
+                status.setText(playerId == localId ? "YOU" : "PLAYER");
+                status.setTextColor(accent);
+                status.setTextSize(9);
+                status.setTypeface(Typeface.DEFAULT_BOLD);
+                card.addView(status);
+                if (isHost) {
+                    card.setOnClickListener(v -> showTeamPicker(playerId, name));
+                }
             }
         }
+    }
+
+    private void showTeamPicker(int playerId, String playerName) {
+        String[] labels = {
+                "🔴 RED", "🟢 GREEN", "🔵 BLUE / CYAN", "🟡 YELLOW",
+                "🟣 PURPLE", "🟠 ORANGE", "🩷 PINK", "⚫ BLACK", "⚪ WHITE"
+        };
+        int[] ids = {
+                LanRoomManager.COLOR_RED, LanRoomManager.COLOR_GREEN,
+                LanRoomManager.COLOR_CYAN, LanRoomManager.COLOR_YELLOW,
+                LanRoomManager.TEAM_PURPLE, LanRoomManager.TEAM_ORANGE,
+                LanRoomManager.TEAM_PINK, LanRoomManager.TEAM_BLACK,
+                LanRoomManager.TEAM_WHITE
+        };
+        new AlertDialog.Builder(this).setTitle("Move " + playerName)
+                .setItems(labels, (dialog, which) -> roomManager.assignPlayerTeam(playerId, ids[which]))
+                .setNegativeButton("CANCEL", null).show();
     }
 
     private void addTeamHeader(LinearLayout parent, String title, int count, int accent) {
