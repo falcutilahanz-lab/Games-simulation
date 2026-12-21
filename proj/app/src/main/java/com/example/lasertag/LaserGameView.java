@@ -1233,6 +1233,7 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
                     vibrate(18);
                     addShake(3f * density);
                     gunState = GunState.SLIDE_RACK;
+                    if (vx9Animator != null) vx9Animator.play("rack");
                     stateT = 0f;
                     if (sfxEnabled && sound != null) sound.play(SoundManager.SLIDE);
                 }
