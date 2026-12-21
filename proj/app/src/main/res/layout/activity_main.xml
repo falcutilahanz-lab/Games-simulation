@@ -308,8 +308,8 @@
         <!-- Active room view -->
         <LinearLayout
             android:id="@+id/roomGroup"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
             android:layout_marginTop="10dp"
             android:gravity="center"
             android:orientation="vertical"
@@ -317,6 +317,7 @@
 
             <Button
                 android:id="@+id/btnTeamColor"
+                android:visibility="gone"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="10dp"
@@ -337,6 +338,7 @@
 
             <TextView
                 android:id="@+id/tvRoomPlayers"
+                android:visibility="gone"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
@@ -344,6 +346,34 @@
                 android:maxWidth="460dp"
                 android:textColor="#E0F7FA"
                 android:textSize="14sp" />
+
+            <ScrollView
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1"
+                android:layout_marginTop="12dp"
+                android:fillViewport="true">
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical">
+                    <LinearLayout
+                        android:id="@+id/greenTeamList"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:padding="10dp"
+                        android:background="#18231F" />
+                    <LinearLayout
+                        android:id="@+id/redTeamList"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="12dp"
+                        android:orientation="vertical"
+                        android:padding="10dp"
+                        android:background="#26191D" />
+                </LinearLayout>
+            </ScrollView>
 
             <LinearLayout
                 android:layout_width="wrap_content"
