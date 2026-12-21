@@ -52,7 +52,7 @@ public final class LanRoomManager {
     public static final int UDP_PORT = 45454;
     public static final int MAX_PLAYERS = 6;
     public static final int MAX_HP = 100;
-    public static final int SHOT_DAMAGE = 25;
+    public static final int SHOT_DAMAGE = 15;
     public static final int WIN_LAST_TEAM_STANDING = 0;
     public static final int WIN_HIGHEST_SCORE = 1;
     private static final int ROUND_DURATION_SECONDS = 90;
