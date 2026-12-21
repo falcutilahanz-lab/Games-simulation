@@ -436,10 +436,10 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
         }
         scoreboard.append("TEAM A  ").append(teamAScore).append(" PTS  ·  ")
                 .append(teamAHits).append(" HITS")
-                .append("\\nTEAM B  ").append(teamBScore).append(" PTS  ·  ")
+                .append("\nTEAM B  ").append(teamBScore).append(" PTS  ·  ")
                 .append(teamBHits).append(" HITS");
         for (LanRoomManager.PlayerInfo p : players) {
-            scoreboard.append("\\n").append(p.name).append(" (")
+            scoreboard.append("\n").append(p.name).append(" (")
                     .append(LanRoomManager.teamName(p.teamId)).append(")  ")
                     .append(p.score).append(" PTS / ").append(p.hits).append(" HITS");
         }
@@ -502,7 +502,7 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
         String winner = LanRoomManager.teamName(winningTeamId);
         new AlertDialog.Builder(this)
                 .setTitle("MATCH COMPLETE")
-                .setMessage(winner + " WINS!\\n\\nFinal scores are shown on the scoreboard.")
+                .setMessage(winner + " WINS!\n\nFinal scores are shown on the scoreboard.")
                 .setPositiveButton("OK", null)
                 .show();
     }
