@@ -187,6 +187,8 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
     private volatile boolean resetRequested = false;
     private volatile ShotListener shotListener;
     private volatile int enemyColorMask = 0;
+    private volatile String[] targetNamesByColor = new String[9];
+    private volatile int[] targetTeamsByColor = new int[9];
     private volatile int detectedTargetColor = LanRoomManager.COLOR_NONE;
     private int candidateTargetColor = LanRoomManager.COLOR_NONE;
     private int candidateColorFrames = 0;
@@ -351,6 +353,11 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
 
     public void setEnemyColorMask(int mask) {
         enemyColorMask = mask;
+    }
+
+    public void setTargetPlayers(String[] namesByColor, int[] teamsByColor) {
+        targetNamesByColor = namesByColor == null ? new String[9] : namesByColor.clone();
+        targetTeamsByColor = teamsByColor == null ? new int[9] : teamsByColor.clone();
     }
 
     public void setRoomHudText(String label) {
@@ -1708,11 +1715,31 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
             c.drawText(rt, sw * 0.5f, 0.072f * sh, text);
         }
 
-        if (detColor > 0 && detColor < TARGET_LABELS.length) {
+        if (detColor > 0 && detColor <= LanRoomManager.COLOR_PINK) {
             text.setTextAlign(Paint.Align.CENTER);
             text.setTextSize(24f * u);
-            text.setColor(enemyLocked ? 0xFFFF3B30 : 0xCCFFFFFF);
-            c.drawText(TARGET_LABELS[detColor], sw * 0.5f, cy + r1 + 34f * u, text);
+            text.setColor(enemyLocked ? 0xFFFF6B60 : 0xFF8BE9FF);
+            c.drawText("LOCK: " + LanRoomManager.colorName(detColor),
+                    sw * 0.5f, cy + r1 + 32f * u, text);
+
+            String[] names = targetNamesByColor;
+            int[] teams = targetTeamsByColor;
+            String targetName = detColor < names.length ? names[detColor] : null;
+            int targetTeam = detColor < teams.length ? teams[detColor] : 0;
+            if (targetName != null && !targetName.isEmpty()) {
+                String teamLabel = targetTeam == LanRoomManager.TEAM_B ? "TEAM B" : "TEAM A";
+                String playerLabel = targetName + "  ·  " + teamLabel;
+                text.setTextSize(27f * u);
+                float labelWidth = Math.min(sw * 0.82f, text.measureText(playerLabel) + 28f * density);
+                float labelY = cy + r1 + 48f * u;
+                float labelH = 38f * u;
+                fill.setColor(0xCC101820);
+                c.drawRoundRect(sw * 0.5f - labelWidth * 0.5f, labelY,
+                        sw * 0.5f + labelWidth * 0.5f, labelY + labelH,
+                        10f * density, 10f * density, fill);
+                text.setColor(enemyLocked ? 0xFFFF8A80 : 0xFF8BE9FF);
+                c.drawText(playerLabel, sw * 0.5f, labelY + labelH * 0.73f, text);
+            }
         }
 
         text.setTextAlign(Paint.Align.RIGHT);
