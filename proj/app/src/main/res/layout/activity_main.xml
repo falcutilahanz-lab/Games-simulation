@@ -2,7 +2,7 @@
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@android:color/black"
+    android:background="@color/lt_bg_deep"
     android:keepScreenOn="true">
 
     <!-- Live camera feed (bottom layer) -->
@@ -18,420 +18,1539 @@
         android:layout_height="match_parent"
         android:visibility="gone" />
 
-    <!-- Live multiplayer scoreboard; hidden in practice mode -->
+    <!-- Compact multiplayer scoreboard (hidden in practice mode) -->
     <TextView
         android:id="@+id/tvMatchScoreboard"
-        android:layout_width="match_parent"
+        android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="top|center_horizontal"
-        android:layout_marginStart="12dp"
-        android:layout_marginTop="92dp"
-        android:layout_marginEnd="12dp"
-        android:background="#CC101820"
+        android:layout_marginTop="56dp"
+        android:background="@drawable/bg_scoreboard_strip"
+        android:fontFamily="monospace"
         android:gravity="center"
-        android:maxLines="8"
-        android:padding="8dp"
-        android:text="TEAM A  0 PTS  ·  0 HITS&#10;TEAM B  0 PTS  ·  0 HITS"
-        android:textColor="#FFFFFF"
-        android:textSize="11sp"
+        android:maxWidth="360dp"
+        android:maxLines="4"
+        android:paddingStart="12dp"
+        android:paddingTop="4dp"
+        android:paddingEnd="12dp"
+        android:paddingBottom="4dp"
+        android:text="A TEAM  0 / 0  B TEAM"
+        android:textColor="@color/lt_text_primary"
+        android:textSize="10sp"
         android:visibility="gone" />
 
-    <!-- Small in-match exit button (top-left edge under HP) -->
-    <Button
-        android:id="@+id/btnLeaveMatch"
-        android:layout_width="wrap_content"
-        android:layout_height="36dp"
-        android:layout_gravity="bottom|center_horizontal"
-        android:layout_marginBottom="10dp"
-        android:backgroundTint="#88000000"
-        android:minWidth="0dp"
-        android:paddingStart="16dp"
-        android:paddingEnd="16dp"
-        android:text="@string/btn_lobby"
-        android:textColor="#FFFFFF"
-        android:textSize="12sp"
-        android:visibility="gone" />
+    <!-- Top-right square hamburger menu button -->
+    <FrameLayout
+        android:id="@+id/btnLeaveMatchContainer"
+        android:layout_width="42dp"
+        android:layout_height="42dp"
+        android:layout_gravity="top|end"
+        android:layout_marginTop="12dp"
+        android:layout_marginEnd="14dp"
+        android:visibility="gone">
 
-    <!-- LAN Lobby Overlay (shown before match starts) -->
-    <LinearLayout
-        android:id="@+id/lobbyPanel"
+        <androidx.appcompat.widget.AppCompatButton
+            android:id="@+id/btnLeaveMatch"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="@drawable/bg_hud_square_btn"
+            android:contentDescription="@string/btn_lobby"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:padding="0dp"
+            android:text=""
+            android:textColor="@android:color/transparent"
+            android:visibility="gone" />
+
+        <ImageView
+            android:layout_width="22dp"
+            android:layout_height="22dp"
+            android:layout_gravity="center"
+            android:clickable="false"
+            android:contentDescription="@null"
+            android:focusable="false"
+            android:src="@drawable/ic_menu" />
+    </FrameLayout>
+
+    <!-- ===================================================================== -->
+    <!--  IN-GAME PAUSE MENU OVERLAY (Centered, with Sound & Vib icons)        -->
+    <!-- ===================================================================== -->
+    <FrameLayout
+        android:id="@+id/pausePanel"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:background="#B8050A12"
-        android:gravity="center"
-        android:orientation="vertical"
+        android:background="#99070B10"
+        android:clickable="true"
+        android:focusable="true"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:id="@+id/pauseCard"
+            android:layout_width="340dp"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:background="@drawable/bg_pause_modal"
+            android:gravity="center_horizontal"
+            android:orientation="vertical"
+            android:paddingStart="22dp"
+            android:paddingTop="18dp"
+            android:paddingEnd="22dp"
+            android:paddingBottom="20dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFamily="monospace"
+                android:letterSpacing="0.18"
+                android:text="@string/pause_title"
+                android:textColor="@color/lt_text_primary"
+                android:textSize="18sp"
+                android:textStyle="bold" />
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:layout_marginTop="10dp"
+                android:layout_marginBottom="12dp"
+                android:background="@color/lt_border" />
+
+            <!-- Quick Sound Mute & Vibration icon toggles -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="38dp"
+                android:layout_marginBottom="10dp"
+                android:orientation="horizontal"
+                android:weightSum="2">
+
+                <androidx.appcompat.widget.AppCompatButton
+                    android:id="@+id/btnPauseSfx"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_marginEnd="5dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_btn_secondary"
+                    android:drawableStart="@drawable/ic_sound"
+                    android:drawablePadding="5dp"
+                    android:fontFamily="monospace"
+                    android:paddingStart="10dp"
+                    android:paddingEnd="10dp"
+                    android:text="SOUND ON"
+                    android:textAllCaps="true"
+                    android:textColor="@color/lt_text_primary"
+                    android:textSize="11sp"
+                    android:textStyle="bold" />
+
+                <androidx.appcompat.widget.AppCompatButton
+                    android:id="@+id/btnPauseVib"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_marginStart="5dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_btn_secondary"
+                    android:drawableStart="@drawable/ic_vibrate"
+                    android:drawablePadding="5dp"
+                    android:fontFamily="monospace"
+                    android:paddingStart="10dp"
+                    android:paddingEnd="10dp"
+                    android:text="VIB ON"
+                    android:textAllCaps="true"
+                    android:textColor="@color/lt_text_primary"
+                    android:textSize="11sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <!-- Host only: Retry the Game -->
+            <androidx.appcompat.widget.AppCompatButton
+                android:id="@+id/btnPauseRetry"
+                android:layout_width="match_parent"
+                android:layout_height="42dp"
+                android:layout_marginBottom="10dp"
+                android:background="@drawable/bg_btn_secondary"
+                android:fontFamily="monospace"
+                android:letterSpacing="0.06"
+                android:text="@string/pause_retry"
+                android:textAllCaps="true"
+                android:textColor="@color/lt_text_primary"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <androidx.appcompat.widget.AppCompatButton
+                android:id="@+id/btnPauseResume"
+                android:layout_width="match_parent"
+                android:layout_height="42dp"
+                android:background="@drawable/bg_btn_primary"
+                android:fontFamily="monospace"
+                android:letterSpacing="0.08"
+                android:text="@string/pause_resume"
+                android:textAllCaps="true"
+                android:textColor="@color/lt_text_on_accent"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <androidx.appcompat.widget.AppCompatButton
+                android:id="@+id/btnPauseLeave"
+                android:layout_width="match_parent"
+                android:layout_height="42dp"
+                android:layout_marginTop="10dp"
+                android:background="@drawable/bg_btn_danger"
+                android:fontFamily="monospace"
+                android:letterSpacing="0.08"
+                android:text="@string/pause_leave"
+                android:textAllCaps="true"
+                android:textColor="@color/lt_text_primary"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+    </FrameLayout>
+
+    <!-- ===================================================================== -->
+    <!--  VS INTRO WITH 3, 2, 1, GO! COUNTDOWN                                 -->
+    <!-- ===================================================================== -->
+    <FrameLayout
+        android:id="@+id/vsIntroPanel"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@drawable/bg_tactical_grid"
+        android:clickable="true"
+        android:focusable="true"
         android:padding="20dp"
         android:visibility="gone">
 
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="@string/lobby_title"
-            android:textColor="#00E5FF"
-            android:textSize="26sp"
-            android:textStyle="bold" />
+        <LinearLayout
+            android:id="@+id/vsIntroContent"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:gravity="center"
+            android:orientation="vertical">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFamily="monospace"
+                android:letterSpacing="0.14"
+                android:text="@string/vs_title"
+                android:textColor="@color/lt_text_primary"
+                android:textSize="22sp"
+                android:textStyle="bold" />
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="20dp"
+                android:gravity="center"
+                android:orientation="horizontal">
+
+                <!-- TEAM A card -->
+                <LinearLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_horizontal"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/tvVsTeamAName"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="monospace"
+                        android:letterSpacing="0.12"
+                        android:text="@string/team_a_title"
+                        android:textColor="@color/lt_team_a"
+                        android:textSize="15sp"
+                        android:textStyle="bold" />
+
+                    <FrameLayout
+                        android:layout_width="132dp"
+                        android:layout_height="132dp"
+                        android:layout_marginTop="8dp"
+                        android:background="@drawable/bg_panel_team_a"
+                        android:padding="16dp">
+
+                        <FrameLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="match_parent"
+                            android:background="@drawable/bg_vs_circle_a">
+
+                            <ImageView
+                                android:layout_width="56dp"
+                                android:layout_height="56dp"
+                                android:layout_gravity="center"
+                                android:contentDescription="@null"
+                                android:src="@drawable/ic_team_a" />
+                        </FrameLayout>
+                    </FrameLayout>
+                </LinearLayout>
+
+                <!-- VS label -->
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="30dp"
+                    android:layout_marginEnd="30dp"
+                    android:fontFamily="monospace"
+                    android:letterSpacing="0.1"
+                    android:text="@string/vs_label"
+                    android:textColor="@color/lt_text_primary"
+                    android:textSize="32sp"
+                    android:textStyle="bold" />
+
+                <!-- TEAM B card -->
+                <LinearLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_horizontal"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/tvVsTeamBName"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="monospace"
+                        android:letterSpacing="0.12"
+                        android:text="@string/team_b_title"
+                        android:textColor="@color/lt_team_b"
+                        android:textSize="15sp"
+                        android:textStyle="bold" />
+
+                    <FrameLayout
+                        android:layout_width="132dp"
+                        android:layout_height="132dp"
+                        android:layout_marginTop="8dp"
+                        android:background="@drawable/bg_panel_team_b"
+                        android:padding="16dp">
+
+                        <FrameLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="match_parent"
+                            android:background="@drawable/bg_vs_circle_b">
+
+                            <ImageView
+                                android:layout_width="56dp"
+                                android:layout_height="56dp"
+                                android:layout_gravity="center"
+                                android:contentDescription="@null"
+                                android:src="@drawable/ic_team_b" />
+                        </FrameLayout>
+                    </FrameLayout>
+                </LinearLayout>
+            </LinearLayout>
+
+            <!-- Live 3, 2, 1, GO! countdown -->
+            <TextView
+                android:id="@+id/tvVsCountdown"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:fontFamily="monospace"
+                android:letterSpacing="0.14"
+                android:text="3"
+                android:textColor="@color/lt_team_a"
+                android:textSize="42sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+    </FrameLayout>
+
+    <!-- ===================================================================== -->
+    <!--  MAIN LOBBY CONTAINER                                                 -->
+    <!-- ===================================================================== -->
+    <FrameLayout
+        android:id="@+id/lobbyPanel"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@drawable/bg_tactical_grid"
+        android:visibility="gone">
 
         <TextView
             android:id="@+id/tvLobbyStatus"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
+            android:layout_gravity="bottom|center_horizontal"
+            android:layout_marginBottom="6dp"
+            android:fontFamily="monospace"
             android:gravity="center"
             android:text="@string/lobby_subtitle"
-            android:textColor="#DDEEFF"
-            android:textSize="13sp" />
+            android:textColor="@color/lt_text_muted"
+            android:textSize="10sp" />
 
-        <!-- Home menu -->
+        <!-- =============================================================== -->
+        <!--  1. MAIN MENU (PLAY | Settings | Practice — no Join button)      -->
+        <!-- =============================================================== -->
         <LinearLayout
             android:id="@+id/menuGroup"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:gravity="center"
-            android:orientation="vertical">
-
-            <Button
-                android:id="@+id/btnSelectTeam"
-                android:layout_width="240dp"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:backgroundTint="#00695C"
-                android:text="TEAM: TEAM A"
-                android:textColor="#FFFFFF" />
-
-            <Button
-                android:id="@+id/btnSelectTeamColor"
-                android:layout_width="240dp"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:backgroundTint="#455A64"
-                android:text="MARKER COLOR: CYAN"
-                android:textColor="#FFFFFF" />
-
-            <EditText
-                android:id="@+id/etPlayerName"
-                android:layout_width="240dp"
-                android:layout_height="wrap_content"
-                android:background="#22FFFFFF"
-                android:hint="@string/hint_name"
-                android:inputType="textPersonName"
-                android:maxLength="12"
-                android:padding="10dp"
-                android:singleLine="true"
-                android:textColor="#FFFFFF"
-                android:textColorHint="#99FFFFFF" />
-
-            <LinearLayout
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
-                android:orientation="horizontal">
-
-                <Button
-                    android:id="@+id/btnHostRoom"
-                    android:layout_width="140dp"
-                    android:layout_height="wrap_content"
-                    android:backgroundTint="#00B8D4"
-                    android:text="@string/btn_host"
-                    android:textColor="#000000"
-                    android:textStyle="bold" />
-
-                <Button
-                    android:id="@+id/btnOpenJoin"
-                    android:layout_width="140dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="12dp"
-                    android:backgroundTint="#FF5252"
-                    android:text="@string/btn_join"
-                    android:textColor="#FFFFFF"
-                    android:textStyle="bold" />
-            </LinearLayout>
-
-            <LinearLayout
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:orientation="horizontal">
-
-                <Button
-                    android:id="@+id/btnPractice"
-                    android:layout_width="140dp"
-                    android:layout_height="wrap_content"
-                    android:backgroundTint="#44FFFFFF"
-                    android:text="@string/btn_practice"
-                    android:textColor="#FFFFFF" />
-
-                <Button
-                    android:id="@+id/btnSettingsOpen"
-                    android:layout_width="140dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="12dp"
-                    android:backgroundTint="#37474F"
-                    android:text="@string/btn_mp_settings"
-                    android:textColor="#00E5FF" />
-            </LinearLayout>
-        </LinearLayout>
-
-        <!-- Multiplayer Settings panel -->
-        <LinearLayout
-            android:id="@+id/settingsGroup"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
             android:gravity="center"
             android:orientation="vertical"
-            android:visibility="gone">
+            android:paddingStart="24dp"
+            android:paddingEnd="24dp"
+            android:paddingBottom="18dp">
+
+            <ImageView
+                android:layout_width="34dp"
+                android:layout_height="34dp"
+                android:contentDescription="@null"
+                android:src="@drawable/ic_target" />
 
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="@string/settings_title"
-                android:textColor="#FFFFFF"
-                android:textSize="16sp"
+                android:layout_marginTop="6dp"
+                android:fontFamily="monospace"
+                android:letterSpacing="0.18"
+                android:text="@string/lobby_title"
+                android:textColor="@color/lt_text_primary"
+                android:textSize="32sp"
+                android:textStyle="bold" />
+
+            <View
+                android:layout_width="160dp"
+                android:layout_height="2dp"
+                android:layout_marginTop="6dp"
+                android:layout_marginBottom="22dp"
+                android:background="@color/lt_team_a" />
+
+            <androidx.appcompat.widget.AppCompatButton
+                android:id="@+id/btnPlayMenu"
+                android:layout_width="360dp"
+                android:layout_height="52dp"
+                android:background="@drawable/bg_btn_primary"
+                android:fontFamily="monospace"
+                android:letterSpacing="0.18"
+                android:text="@string/btn_play"
+                android:textAllCaps="true"
+                android:textColor="@color/lt_text_on_accent"
+                android:textSize="17sp"
                 android:textStyle="bold" />
 
             <LinearLayout
-                android:layout_width="wrap_content"
+                android:layout_width="360dp"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
-                android:orientation="horizontal">
+                android:layout_marginTop="12dp"
+                android:orientation="horizontal"
+                android:weightSum="2">
 
-                <Button
-                    android:id="@+id/btnToggleHitMode"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:backgroundTint="#00838F"
-                    android:text="HIT: COLOR BADGE"
-                    android:textColor="#FFFFFF"
-                    android:textSize="12sp" />
+                <androidx.appcompat.widget.AppCompatButton
+                    android:id="@+id/btnSettingsOpen"
+                    android:layout_width="0dp"
+                    android:layout_height="44dp"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_btn_secondary"
+                    android:drawableStart="@drawable/ic_settings"
+                    android:drawablePadding="6dp"
+                    android:fontFamily="monospace"
+                    android:paddingStart="16dp"
+                    android:paddingEnd="16dp"
+                    android:text="@string/btn_mp_settings"
+                    android:textAllCaps="false"
+                    android:textColor="@color/lt_text_primary"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
 
-                <Button
-                    android:id="@+id/btnToggleDamage"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="10dp"
-                    android:backgroundTint="#455A64"
-                    android:text="DMG: 25"
-                    android:textColor="#FFFFFF"
-                    android:textSize="12sp" />
-            </LinearLayout>
-
-            <LinearLayout
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:orientation="horizontal">
-
-                <Button
-                    android:id="@+id/btnToggleSfx"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:backgroundTint="#2E7D32"
-                    android:text="SFX: ON"
-                    android:textColor="#FFFFFF"
-                    android:textSize="12sp" />
-
-                <Button
-                    android:id="@+id/btnToggleVib"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="10dp"
-                    android:backgroundTint="#2E7D32"
-                    android:text="VIBRATE: ON"
-                    android:textColor="#FFFFFF"
-                    android:textSize="12sp" />
-
-                <Button
-                    android:id="@+id/btnSettingsBack"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="10dp"
-                    android:backgroundTint="#44FFFFFF"
-                    android:text="@string/btn_back"
-                    android:textColor="#FFFFFF"
-                    android:textSize="12sp" />
+                <androidx.appcompat.widget.AppCompatButton
+                    android:id="@+id/btnPractice"
+                    android:layout_width="0dp"
+                    android:layout_height="44dp"
+                    android:layout_marginStart="6dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_btn_secondary"
+                    android:drawableStart="@drawable/ic_target"
+                    android:drawablePadding="6dp"
+                    android:fontFamily="monospace"
+                    android:paddingStart="16dp"
+                    android:paddingEnd="16dp"
+                    android:text="@string/btn_practice"
+                    android:textAllCaps="false"
+                    android:textColor="@color/lt_text_primary"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
             </LinearLayout>
         </LinearLayout>
 
-        <!-- Join form -->
+        <!-- =============================================================== -->
+        <!--  2. PLAY / MULTIPLAYER ENTRY (Name Input + Create Host + Join)  -->
+        <!-- =============================================================== -->
         <LinearLayout
-            android:id="@+id/joinGroup"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="14dp"
+            android:id="@+id/playGroup"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
             android:gravity="center"
             android:orientation="vertical"
+            android:padding="20dp"
             android:visibility="gone">
 
             <LinearLayout
-                android:layout_width="wrap_content"
+                android:layout_width="460dp"
                 android:layout_height="wrap_content"
-                android:orientation="horizontal">
+                android:background="@drawable/bg_panel_dark"
+                android:orientation="vertical"
+                android:padding="18dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="36dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <androidx.appcompat.widget.AppCompatButton
+                        android:id="@+id/btnPlayBack"
+                        android:layout_width="92dp"
+                        android:layout_height="34dp"
+                        android:background="@drawable/bg_btn_secondary"
+                        android:drawableStart="@drawable/ic_back"
+                        android:drawablePadding="2dp"
+                        android:fontFamily="monospace"
+                        android:paddingStart="8dp"
+                        android:paddingEnd="10dp"
+                        android:text="@string/btn_back"
+                        android:textAllCaps="false"
+                        android:textColor="@color/lt_text_primary"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:fontFamily="monospace"
+                        android:gravity="center"
+                        android:letterSpacing="0.14"
+                        android:text="@string/multiplayer_title"
+                        android:textColor="@color/lt_text_primary"
+                        android:textSize="15sp"
+                        android:textStyle="bold" />
+
+                    <View
+                        android:layout_width="92dp"
+                        android:layout_height="1dp" />
+                </LinearLayout>
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:layout_marginTop="10dp"
+                    android:layout_marginBottom="12dp"
+                    android:background="@color/lt_border" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="monospace"
+                    android:letterSpacing="0.1"
+                    android:text="PLAYER NAME"
+                    android:textColor="@color/lt_text_secondary"
+                    android:textSize="10sp"
+                    android:textStyle="bold" />
+
+                <EditText
+                    android:id="@+id/etPlayerName"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:layout_marginTop="4dp"
+                    android:background="@drawable/bg_input_box"
+                    android:fontFamily="monospace"
+                    android:hint="@string/hint_name"
+                    android:inputType="textPersonName"
+                    android:maxLength="12"
+                    android:paddingStart="12dp"
+                    android:paddingEnd="12dp"
+                    android:singleLine="true"
+                    android:textColor="@color/lt_text_primary"
+                    android:textColorHint="@color/lt_text_muted"
+                    android:textSize="13sp" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="48dp"
+                    android:layout_marginTop="14dp"
+                    android:orientation="horizontal"
+                    android:weightSum="2">
+
+                    <androidx.appcompat.widget.AppCompatButton
+                        android:id="@+id/btnHostRoom"
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_marginEnd="6dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_btn_primary"
+                        android:fontFamily="monospace"
+                        android:letterSpacing="0.06"
+                        android:text="@string/btn_host"
+                        android:textAllCaps="true"
+                        android:textColor="@color/lt_text_on_accent"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+
+                    <androidx.appcompat.widget.AppCompatButton
+                        android:id="@+id/btnOpenJoin"
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_marginStart="6dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_input_box"
+                        android:fontFamily="monospace"
+                        android:letterSpacing="0.04"
+                        android:text="@string/btn_join"
+                        android:textAllCaps="true"
+                        android:textColor="@color/lt_team_a"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- =============================================================== -->
+        <!--  3. TEAM LOBBY + CENTERED GAME MODE MODAL OVERLAY               -->
+        <!-- =============================================================== -->
+        <FrameLayout
+            android:id="@+id/roomGroup"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:orientation="vertical"
+                android:paddingStart="16dp"
+                android:paddingTop="12dp"
+                android:paddingEnd="16dp"
+                android:paddingBottom="22dp">
+
+                <!-- Top Bar: Back | Role + Room Code | Setting -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="38dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <androidx.appcompat.widget.AppCompatButton
+                        android:id="@+id/btnLeaveRoom"
+                        android:layout_width="108dp"
+                        android:layout_height="match_parent"
+                        android:background="@drawable/bg_btn_secondary"
+                        android:drawableStart="@drawable/ic_back"
+                        android:drawablePadding="4dp"
+                        android:fontFamily="monospace"
+                        android:paddingStart="10dp"
+                        android:paddingEnd="12dp"
+                        android:text="@string/btn_back"
+                        android:textAllCaps="false"
+                        android:textColor="@color/lt_text_primary"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_marginStart="10dp"
+                        android:layout_marginEnd="10dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_input_box"
+                        android:gravity="center"
+                        android:orientation="horizontal"
+                        android:paddingStart="10dp"
+                        android:paddingEnd="10dp">
+
+                        <TextView
+                            android:id="@+id/tvRoleChip"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:background="@drawable/bg_header_team_a"
+                            android:fontFamily="monospace"
+                            android:paddingStart="6dp"
+                            android:paddingTop="2dp"
+                            android:paddingEnd="6dp"
+                            android:paddingBottom="2dp"
+                            android:text="HOST"
+                            android:textColor="@color/lt_team_a"
+                            android:textSize="9sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/tvRoomCode"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="8dp"
+                            android:fontFamily="monospace"
+                            android:letterSpacing="0.1"
+                            android:singleLine="true"
+                            android:text="CODE ----"
+                            android:textColor="@color/lt_team_a"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+
+                    <androidx.appcompat.widget.AppCompatButton
+                        android:id="@+id/btnLobbySettings"
+                        android:layout_width="112dp"
+                        android:layout_height="match_parent"
+                        android:background="@drawable/bg_btn_secondary"
+                        android:drawableStart="@drawable/ic_settings"
+                        android:drawablePadding="4dp"
+                        android:fontFamily="monospace"
+                        android:paddingStart="10dp"
+                        android:paddingEnd="12dp"
+                        android:text="@string/btn_setting_short"
+                        android:textAllCaps="false"
+                        android:textColor="@color/lt_text_primary"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <!-- Two-Column Team Panels -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="0dp"
+                    android:layout_marginTop="10dp"
+                    android:layout_marginBottom="10dp"
+                    android:layout_weight="1"
+                    android:orientation="horizontal"
+                    android:weightSum="2">
+
+                    <!-- LEFT: A TEAM PANEL -->
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_marginEnd="5dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_panel_team_a"
+                        android:orientation="vertical">
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="36dp"
+                            android:background="@drawable/bg_header_team_a"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal"
+                            android:paddingStart="34dp"
+                            android:paddingEnd="8dp">
+
+                            <TextView
+                                android:id="@+id/tvTeamAHeader"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:fontFamily="monospace"
+                                android:gravity="center"
+                                android:letterSpacing="0.12"
+                                android:text="@string/team_a_title"
+                                android:textColor="@color/lt_team_a"
+                                android:textSize="13sp"
+                                android:textStyle="bold" />
+
+                            <ImageButton
+                                android:id="@+id/btnEditTeamA"
+                                android:layout_width="30dp"
+                                android:layout_height="30dp"
+                                android:background="?attr/selectableItemBackgroundBorderless"
+                                android:contentDescription="Rename Team A"
+                                android:padding="5dp"
+                                android:scaleType="fitCenter"
+                                android:src="@drawable/ic_edit" />
+                        </LinearLayout>
+
+                        <ScrollView
+                            android:layout_width="match_parent"
+                            android:layout_height="0dp"
+                            android:layout_weight="1"
+                            android:fillViewport="true">
+
+                            <LinearLayout
+                                android:id="@+id/teamAContainer"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:orientation="vertical"
+                                android:padding="8dp" />
+                        </ScrollView>
+                    </LinearLayout>
+
+                    <!-- RIGHT: B TEAM PANEL -->
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_marginStart="5dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_panel_team_b"
+                        android:orientation="vertical">
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="36dp"
+                            android:background="@drawable/bg_header_team_b"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal"
+                            android:paddingStart="34dp"
+                            android:paddingEnd="8dp">
+
+                            <TextView
+                                android:id="@+id/tvTeamBHeader"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:fontFamily="monospace"
+                                android:gravity="center"
+                                android:letterSpacing="0.12"
+                                android:text="@string/team_b_title"
+                                android:textColor="@color/lt_team_b"
+                                android:textSize="13sp"
+                                android:textStyle="bold" />
+
+                            <ImageButton
+                                android:id="@+id/btnEditTeamB"
+                                android:layout_width="30dp"
+                                android:layout_height="30dp"
+                                android:background="?attr/selectableItemBackgroundBorderless"
+                                android:contentDescription="Rename Team B"
+                                android:padding="5dp"
+                                android:scaleType="fitCenter"
+                                android:src="@drawable/ic_edit" />
+                        </LinearLayout>
+
+                        <ScrollView
+                            android:layout_width="match_parent"
+                            android:layout_height="0dp"
+                            android:layout_weight="1"
+                            android:fillViewport="true">
+
+                            <LinearLayout
+                                android:id="@+id/teamBContainer"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:orientation="vertical"
+                                android:padding="8dp" />
+                        </ScrollView>
+                    </LinearLayout>
+                </LinearLayout>
+
+                <!-- Hidden fallback roster view for compatibility -->
+                <TextView
+                    android:id="@+id/tvRoomPlayers"
+                    android:layout_width="0dp"
+                    android:layout_height="0dp"
+                    android:visibility="gone" />
+
+                <!-- Bottom Bar: GAME MODE / VIEW MODE | START GAME / READY -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:orientation="horizontal"
+                    android:weightSum="2">
+
+                    <androidx.appcompat.widget.AppCompatButton
+                        android:id="@+id/btnOpenGameMode"
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_marginEnd="6dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_btn_secondary"
+                        android:drawableStart="@drawable/ic_mode"
+                        android:drawablePadding="8dp"
+                        android:fontFamily="monospace"
+                        android:letterSpacing="0.08"
+                        android:paddingStart="16dp"
+                        android:paddingEnd="16dp"
+                        android:text="@string/btn_game_mode"
+                        android:textAllCaps="true"
+                        android:textColor="@color/lt_text_primary"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+
+                    <FrameLayout
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_marginStart="6dp"
+                        android:layout_weight="1">
+
+                        <androidx.appcompat.widget.AppCompatButton
+                            android:id="@+id/btnStartMatch"
+                            android:layout_width="match_parent"
+                            android:layout_height="match_parent"
+                            android:background="@drawable/bg_btn_start"
+                            android:drawableStart="@drawable/ic_play"
+                            android:drawablePadding="6dp"
+                            android:fontFamily="monospace"
+                            android:letterSpacing="0.08"
+                            android:paddingStart="16dp"
+                            android:paddingEnd="16dp"
+                            android:text="@string/btn_start_match"
+                            android:textAllCaps="true"
+                            android:textColor="@color/lt_text_on_accent"
+                            android:textSize="13sp"
+                            android:textStyle="bold" />
+
+                        <androidx.appcompat.widget.AppCompatButton
+                            android:id="@+id/btnReadyToggle"
+                            android:layout_width="match_parent"
+                            android:layout_height="match_parent"
+                            android:background="@drawable/bg_btn_warn"
+                            android:fontFamily="monospace"
+                            android:letterSpacing="0.08"
+                            android:text="@string/btn_ready"
+                            android:textAllCaps="true"
+                            android:textColor="@color/lt_warning"
+                            android:textSize="13sp"
+                            android:textStyle="bold"
+                            android:visibility="gone" />
+                    </FrameLayout>
+                </LinearLayout>
+            </LinearLayout>
+
+            <!-- CENTERED GAME MODE MODAL OVERLAY (separate from Team A & B) -->
+            <FrameLayout
+                android:id="@+id/gameModeOverlay"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:background="#B8070B10"
+                android:clickable="true"
+                android:focusable="true"
+                android:padding="16dp"
+                android:visibility="gone">
+
+                <LinearLayout
+                    android:id="@+id/gameModeCard"
+                    android:layout_width="440dp"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="center"
+                    android:background="@drawable/bg_pause_modal"
+                    android:orientation="vertical"
+                    android:padding="16dp">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <ImageView
+                            android:layout_width="18dp"
+                            android:layout_height="18dp"
+                            android:contentDescription="@null"
+                            android:src="@drawable/ic_mode" />
+
+                        <TextView
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="8dp"
+                            android:layout_weight="1"
+                            android:fontFamily="monospace"
+                            android:letterSpacing="0.14"
+                            android:text="@string/btn_game_mode"
+                            android:textColor="@color/lt_text_primary"
+                            android:textSize="14sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/tvGameModeReadOnly"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:background="@drawable/bg_btn_warn"
+                            android:fontFamily="monospace"
+                            android:paddingStart="6dp"
+                            android:paddingTop="2dp"
+                            android:paddingEnd="6dp"
+                            android:paddingBottom="2dp"
+                            android:text="@string/label_view_only"
+                            android:textColor="@color/lt_warning"
+                            android:textSize="9sp"
+                            android:textStyle="bold"
+                            android:visibility="gone" />
+                    </LinearLayout>
+
+                    <View
+                        android:layout_width="match_parent"
+                        android:layout_height="1dp"
+                        android:layout_marginTop="8dp"
+                        android:layout_marginBottom="10dp"
+                        android:background="@color/lt_border" />
+
+                    <!-- Win Condition -->
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:background="@drawable/bg_player_slot"
+                        android:orientation="vertical"
+                        android:padding="10dp">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:fontFamily="monospace"
+                            android:letterSpacing="0.08"
+                            android:text="@string/label_set_game_mode"
+                            android:textColor="@color/lt_text_secondary"
+                            android:textSize="10sp"
+                            android:textStyle="bold" />
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="34dp"
+                            android:layout_marginTop="6dp"
+                            android:orientation="horizontal"
+                            android:weightSum="2">
+
+                            <androidx.appcompat.widget.AppCompatButton
+                                android:id="@+id/btnModeLastStanding"
+                                android:layout_width="0dp"
+                                android:layout_height="match_parent"
+                                android:layout_marginEnd="4dp"
+                                android:layout_weight="1"
+                                android:background="@drawable/bg_mode_pill"
+                                android:fontFamily="monospace"
+                                android:text="LAST STANDING"
+                                android:textAllCaps="true"
+                                android:textColor="@color/lt_text_primary"
+                                android:textSize="11sp"
+                                android:textStyle="bold" />
+
+                            <androidx.appcompat.widget.AppCompatButton
+                                android:id="@+id/btnModeRound"
+                                android:layout_width="0dp"
+                                android:layout_height="match_parent"
+                                android:layout_marginStart="4dp"
+                                android:layout_weight="1"
+                                android:background="@drawable/bg_mode_pill"
+                                android:fontFamily="monospace"
+                                android:text="ROUND"
+                                android:textAllCaps="true"
+                                android:textColor="@color/lt_text_primary"
+                                android:textSize="11sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+                    </LinearLayout>
+
+                    <!-- Prompt shown before selecting a mode -->
+                    <TextView
+                        android:id="@+id/tvModeSelectPrompt"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:background="@drawable/bg_player_slot"
+                        android:fontFamily="monospace"
+                        android:gravity="center"
+                        android:padding="10dp"
+                        android:text="@string/label_select_mode_hint"
+                        android:textColor="@color/lt_text_muted"
+                        android:textSize="10sp" />
+
+                    <!-- Set Timer (visible ONLY for Last Standing) -->
+                    <LinearLayout
+                        android:id="@+id/boxSetTimer"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:background="@drawable/bg_player_slot"
+                        android:orientation="vertical"
+                        android:padding="10dp"
+                        android:visibility="gone">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:fontFamily="monospace"
+                            android:text="@string/label_set_timer"
+                            android:textColor="@color/lt_text_secondary"
+                            android:textSize="10sp"
+                            android:textStyle="bold" />
+
+                        <androidx.appcompat.widget.AppCompatButton
+                            android:id="@+id/btnTimerCycle"
+                            android:layout_width="match_parent"
+                            android:layout_height="34dp"
+                            android:layout_marginTop="6dp"
+                            android:background="@drawable/bg_input_box"
+                            android:fontFamily="monospace"
+                            android:text="3 MIN"
+                            android:textAllCaps="true"
+                            android:textColor="@color/lt_team_a"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+
+                    <!-- Set Round (visible ONLY for Round) -->
+                    <LinearLayout
+                        android:id="@+id/boxSetRound"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:background="@drawable/bg_player_slot"
+                        android:orientation="vertical"
+                        android:padding="10dp"
+                        android:visibility="gone">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:fontFamily="monospace"
+                            android:text="@string/label_set_round"
+                            android:textColor="@color/lt_text_secondary"
+                            android:textSize="10sp"
+                            android:textStyle="bold" />
+
+                        <androidx.appcompat.widget.AppCompatButton
+                            android:id="@+id/btnRoundCycle"
+                            android:layout_width="match_parent"
+                            android:layout_height="34dp"
+                            android:layout_marginTop="6dp"
+                            android:background="@drawable/bg_input_box"
+                            android:fontFamily="monospace"
+                            android:text="BEST OF 3"
+                            android:textAllCaps="true"
+                            android:textColor="@color/lt_team_a"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+
+                    <!-- Damage per Hit (10 / 20 / 25 / 50) moved here from Settings -->
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:background="@drawable/bg_player_slot"
+                        android:orientation="vertical"
+                        android:padding="10dp">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:fontFamily="monospace"
+                            android:text="@string/label_dmg"
+                            android:textColor="@color/lt_text_secondary"
+                            android:textSize="10sp"
+                            android:textStyle="bold" />
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="34dp"
+                            android:layout_marginTop="6dp"
+                            android:orientation="horizontal"
+                            android:weightSum="4">
+
+                            <androidx.appcompat.widget.AppCompatButton
+                                android:id="@+id/btnDmg10"
+                                android:layout_width="0dp"
+                                android:layout_height="match_parent"
+                                android:layout_marginEnd="3dp"
+                                android:layout_weight="1"
+                                android:background="@drawable/bg_mode_pill"
+                                android:fontFamily="monospace"
+                                android:text="10"
+                                android:textColor="@color/lt_text_primary"
+                                android:textSize="12sp"
+                                android:textStyle="bold" />
+
+                            <androidx.appcompat.widget.AppCompatButton
+                                android:id="@+id/btnDmg20"
+                                android:layout_width="0dp"
+                                android:layout_height="match_parent"
+                                android:layout_marginStart="3dp"
+                                android:layout_marginEnd="3dp"
+                                android:layout_weight="1"
+                                android:background="@drawable/bg_mode_pill"
+                                android:fontFamily="monospace"
+                                android:text="20"
+                                android:textColor="@color/lt_text_primary"
+                                android:textSize="12sp"
+                                android:textStyle="bold" />
+
+                            <androidx.appcompat.widget.AppCompatButton
+                                android:id="@+id/btnDmg25"
+                                android:layout_width="0dp"
+                                android:layout_height="match_parent"
+                                android:layout_marginStart="3dp"
+                                android:layout_marginEnd="3dp"
+                                android:layout_weight="1"
+                                android:background="@drawable/bg_mode_pill"
+                                android:fontFamily="monospace"
+                                android:text="25"
+                                android:textColor="@color/lt_text_primary"
+                                android:textSize="12sp"
+                                android:textStyle="bold" />
+
+                            <androidx.appcompat.widget.AppCompatButton
+                                android:id="@+id/btnDmg50"
+                                android:layout_width="0dp"
+                                android:layout_height="match_parent"
+                                android:layout_marginStart="3dp"
+                                android:layout_weight="1"
+                                android:background="@drawable/bg_mode_pill"
+                                android:fontFamily="monospace"
+                                android:text="50"
+                                android:textColor="@color/lt_text_primary"
+                                android:textSize="12sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+                    </LinearLayout>
+
+                    <androidx.appcompat.widget.AppCompatButton
+                        android:id="@+id/btnCloseGameMode"
+                        android:layout_width="match_parent"
+                        android:layout_height="38dp"
+                        android:layout_marginTop="10dp"
+                        android:background="@drawable/bg_btn_secondary"
+                        android:fontFamily="monospace"
+                        android:text="@string/btn_closed"
+                        android:textAllCaps="false"
+                        android:textColor="@color/lt_text_primary"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+            </FrameLayout>
+        </FrameLayout>
+
+        <!-- =============================================================== -->
+        <!--  4. SETTINGS PANEL (DMG removed — lives in Game Mode!)          -->
+        <!-- =============================================================== -->
+        <LinearLayout
+            android:id="@+id/settingsGroup"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:gravity="center"
+            android:orientation="vertical"
+            android:padding="18dp"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:maxWidth="500dp"
+                android:background="@drawable/bg_panel_dark"
+                android:orientation="vertical"
+                android:padding="18dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="36dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <androidx.appcompat.widget.AppCompatButton
+                        android:id="@+id/btnSettingsBack"
+                        android:layout_width="92dp"
+                        android:layout_height="34dp"
+                        android:background="@drawable/bg_btn_secondary"
+                        android:drawableStart="@drawable/ic_back"
+                        android:drawablePadding="2dp"
+                        android:fontFamily="monospace"
+                        android:paddingStart="8dp"
+                        android:paddingEnd="10dp"
+                        android:text="@string/btn_back"
+                        android:textAllCaps="false"
+                        android:textColor="@color/lt_text_primary"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:fontFamily="monospace"
+                        android:gravity="center"
+                        android:letterSpacing="0.14"
+                        android:text="@string/settings_title"
+                        android:textColor="@color/lt_text_primary"
+                        android:textSize="16sp"
+                        android:textStyle="bold" />
+
+                    <View
+                        android:layout_width="92dp"
+                        android:layout_height="1dp" />
+                </LinearLayout>
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:layout_marginTop="10dp"
+                    android:layout_marginBottom="12dp"
+                    android:background="@color/lt_border" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:weightSum="2">
+
+                    <androidx.appcompat.widget.AppCompatButton
+                        android:id="@+id/btnSelectTeam"
+                        android:layout_width="0dp"
+                        android:layout_height="40dp"
+                        android:layout_marginEnd="6dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_btn_secondary"
+                        android:fontFamily="monospace"
+                        android:text="TEAM: A TEAM"
+                        android:textAllCaps="true"
+                        android:textColor="@color/lt_team_a"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+
+                    <androidx.appcompat.widget.AppCompatButton
+                        android:id="@+id/btnSelectTeamColor"
+                        android:layout_width="0dp"
+                        android:layout_height="40dp"
+                        android:layout_marginStart="6dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_btn_secondary"
+                        android:fontFamily="monospace"
+                        android:text="COLOR: CYAN"
+                        android:textAllCaps="true"
+                        android:textColor="@color/lt_text_primary"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <androidx.appcompat.widget.AppCompatButton
+                    android:id="@+id/btnToggleHitMode"
+                    android:layout_width="match_parent"
+                    android:layout_height="40dp"
+                    android:layout_marginTop="10dp"
+                    android:background="@drawable/bg_btn_secondary"
+                    android:fontFamily="monospace"
+                    android:text="HIT: COLOR BADGE"
+                    android:textAllCaps="true"
+                    android:textColor="@color/lt_text_primary"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:orientation="horizontal"
+                    android:weightSum="2">
+
+                    <androidx.appcompat.widget.AppCompatButton
+                        android:id="@+id/btnToggleSfx"
+                        android:layout_width="0dp"
+                        android:layout_height="40dp"
+                        android:layout_marginEnd="6dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_btn_secondary"
+                        android:drawableStart="@drawable/ic_sound"
+                        android:drawablePadding="6dp"
+                        android:fontFamily="monospace"
+                        android:paddingStart="12dp"
+                        android:paddingEnd="12dp"
+                        android:text="SFX: ON"
+                        android:textAllCaps="true"
+                        android:textColor="@color/lt_text_primary"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+
+                    <androidx.appcompat.widget.AppCompatButton
+                        android:id="@+id/btnToggleVib"
+                        android:layout_width="0dp"
+                        android:layout_height="40dp"
+                        android:layout_marginStart="6dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_btn_secondary"
+                        android:drawableStart="@drawable/ic_vibrate"
+                        android:drawablePadding="6dp"
+                        android:fontFamily="monospace"
+                        android:paddingStart="12dp"
+                        android:paddingEnd="12dp"
+                        android:text="VIBRATE: ON"
+                        android:textAllCaps="true"
+                        android:textColor="@color/lt_text_primary"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:fontFamily="monospace"
+                    android:gravity="center"
+                    android:text="DMG &amp; Game Mode are configured inside the Lobby Game Mode panel."
+                    android:textColor="@color/lt_text_muted"
+                    android:textSize="10sp" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- =============================================================== -->
+        <!--  5. JOIN ROOM FORM (Code Input -> enters Lobby as Joiner)       -->
+        <!-- =============================================================== -->
+        <LinearLayout
+            android:id="@+id/joinGroup"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:gravity="center"
+            android:orientation="vertical"
+            android:padding="20dp"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:layout_width="420dp"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_panel_dark"
+                android:gravity="center_horizontal"
+                android:orientation="vertical"
+                android:padding="20dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="36dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <androidx.appcompat.widget.AppCompatButton
+                        android:id="@+id/btnJoinBack"
+                        android:layout_width="88dp"
+                        android:layout_height="34dp"
+                        android:background="@drawable/bg_btn_secondary"
+                        android:drawableStart="@drawable/ic_back"
+                        android:drawablePadding="2dp"
+                        android:fontFamily="monospace"
+                        android:paddingStart="8dp"
+                        android:paddingEnd="10dp"
+                        android:text="@string/btn_back"
+                        android:textAllCaps="false"
+                        android:textColor="@color/lt_text_primary"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:fontFamily="monospace"
+                        android:gravity="center"
+                        android:letterSpacing="0.12"
+                        android:text="JOIN ROOM"
+                        android:textColor="@color/lt_team_a"
+                        android:textSize="16sp"
+                        android:textStyle="bold" />
+
+                    <View
+                        android:layout_width="88dp"
+                        android:layout_height="1dp" />
+                </LinearLayout>
 
                 <EditText
                     android:id="@+id/etRoomCode"
-                    android:layout_width="130dp"
-                    android:layout_height="wrap_content"
-                    android:background="#22FFFFFF"
+                    android:layout_width="match_parent"
+                    android:layout_height="46dp"
+                    android:layout_marginTop="14dp"
+                    android:background="@drawable/bg_input_box"
+                    android:fontFamily="monospace"
                     android:gravity="center"
                     android:hint="@string/hint_code"
                     android:inputType="textCapCharacters"
+                    android:letterSpacing="0.2"
                     android:maxLength="4"
-                    android:padding="10dp"
                     android:singleLine="true"
                     android:textAllCaps="true"
-                    android:textColor="#00E5FF"
-                    android:textColorHint="#99FFFFFF"
-                    android:textSize="18sp"
+                    android:textColor="@color/lt_team_a"
+                    android:textColorHint="@color/lt_text_muted"
+                    android:textSize="20sp"
                     android:textStyle="bold" />
 
                 <EditText
                     android:id="@+id/etHostIp"
-                    android:layout_width="180dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="10dp"
-                    android:background="#22FFFFFF"
+                    android:layout_width="match_parent"
+                    android:layout_height="42dp"
+                    android:layout_marginTop="10dp"
+                    android:background="@drawable/bg_input_box"
+                    android:fontFamily="monospace"
                     android:hint="@string/hint_ip"
                     android:inputType="text"
-                    android:padding="10dp"
+                    android:paddingStart="12dp"
+                    android:paddingEnd="12dp"
                     android:singleLine="true"
-                    android:textColor="#FFFFFF"
-                    android:textColorHint="#88FFFFFF"
-                    android:textSize="14sp" />
-            </LinearLayout>
+                    android:textColor="@color/lt_text_primary"
+                    android:textColorHint="@color/lt_text_muted"
+                    android:textSize="13sp" />
 
-            <LinearLayout
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
-                android:orientation="horizontal">
-
-                <Button
+                <androidx.appcompat.widget.AppCompatButton
                     android:id="@+id/btnConnect"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:backgroundTint="#00B8D4"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:layout_marginTop="14dp"
+                    android:background="@drawable/bg_btn_primary"
+                    android:fontFamily="monospace"
+                    android:letterSpacing="0.08"
                     android:text="@string/btn_connect"
-                    android:textColor="#000000"
+                    android:textAllCaps="true"
+                    android:textColor="@color/lt_text_on_accent"
+                    android:textSize="13sp"
                     android:textStyle="bold" />
-
-                <Button
-                    android:id="@+id/btnJoinBack"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="12dp"
-                    android:backgroundTint="#44FFFFFF"
-                    android:text="@string/btn_back"
-                    android:textColor="#FFFFFF" />
             </LinearLayout>
         </LinearLayout>
+    </FrameLayout>
 
-        <!-- Active room view -->
-        <LinearLayout
-            android:id="@+id/roomGroup"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
-            android:gravity="center"
-            android:orientation="vertical"
-            android:visibility="gone">
-
-            <TextView
-                android:id="@+id/tvRoomCode"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:letterSpacing="0.2"
-                android:text="CODE ----"
-                android:textColor="#FFFFFF"
-                android:textSize="28sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/tvRoomPlayers"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:gravity="center"
-                android:maxWidth="460dp"
-                android:textColor="#E0F7FA"
-                android:textSize="14sp" />
-
-            <LinearLayout
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
-                android:orientation="horizontal">
-
-                <Button
-                    android:id="@+id/btnStartMatch"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:backgroundTint="#34C759"
-                    android:text="@string/btn_start_match"
-                    android:textColor="#000000"
-                    android:textStyle="bold" />
-
-                <Button
-                    android:id="@+id/btnLeaveRoom"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="12dp"
-                    android:backgroundTint="#44FFFFFF"
-                    android:text="@string/btn_leave"
-                    android:textColor="#FFFFFF" />
-            </LinearLayout>
-        </LinearLayout>
-    </LinearLayout>
-
-    <!-- Permission denial / retry panel -->
-    <LinearLayout
+    <!-- ===================================================================== -->
+    <!--  PERMISSION DENIAL / RETRY PANEL                                      -->
+    <!-- ===================================================================== -->
+    <FrameLayout
         android:id="@+id/permissionPanel"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:background="#F2000000"
-        android:gravity="center"
-        android:orientation="vertical"
-        android:padding="32dp"
+        android:background="#F50B0F15"
+        android:padding="28dp"
         android:visibility="gone">
 
-        <TextView
-            android:id="@+id/permTitle"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="@string/perm_title"
-            android:textColor="#00E5FF"
-            android:textSize="24sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/permBody"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            android:gravity="center"
-            android:maxWidth="480dp"
-            android:text="@string/perm_body"
-            android:textColor="#FFFFFF"
-            android:textSize="16sp" />
-
         <LinearLayout
-            android:layout_width="wrap_content"
+            android:layout_width="420dp"
             android:layout_height="wrap_content"
-            android:layout_marginTop="24dp"
-            android:orientation="horizontal">
+            android:layout_gravity="center"
+            android:background="@drawable/bg_panel_dark"
+            android:gravity="center_horizontal"
+            android:orientation="vertical"
+            android:padding="24dp">
 
-            <Button
-                android:id="@+id/btnRetry"
+            <TextView
+                android:id="@+id/permTitle"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="@string/btn_retry" />
+                android:fontFamily="monospace"
+                android:letterSpacing="0.1"
+                android:text="@string/perm_title"
+                android:textColor="@color/lt_team_a"
+                android:textSize="20sp"
+                android:textStyle="bold" />
 
-            <Button
-                android:id="@+id/btnSettings"
+            <TextView
+                android:id="@+id/permBody"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="16dp"
-                android:text="@string/btn_settings" />
+                android:layout_marginTop="10dp"
+                android:fontFamily="monospace"
+                android:gravity="center"
+                android:text="@string/perm_body"
+                android:textColor="@color/lt_text_secondary"
+                android:textSize="13sp" />
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="20dp"
+                android:orientation="horizontal">
+
+                <androidx.appcompat.widget.AppCompatButton
+                    android:id="@+id/btnRetry"
+                    android:layout_width="130dp"
+                    android:layout_height="42dp"
+                    android:background="@drawable/bg_btn_primary"
+                    android:fontFamily="monospace"
+                    android:text="@string/btn_retry"
+                    android:textAllCaps="true"
+                    android:textColor="@color/lt_text_on_accent"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
+
+                <androidx.appcompat.widget.AppCompatButton
+                    android:id="@+id/btnSettings"
+                    android:layout_width="140dp"
+                    android:layout_height="42dp"
+                    android:layout_marginStart="12dp"
+                    android:background="@drawable/bg_btn_secondary"
+                    android:fontFamily="monospace"
+                    android:text="@string/btn_settings"
+                    android:textAllCaps="true"
+                    android:textColor="@color/lt_text_primary"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
         </LinearLayout>
-    </LinearLayout>
+    </FrameLayout>
 </FrameLayout>
