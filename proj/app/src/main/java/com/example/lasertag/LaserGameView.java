@@ -277,6 +277,8 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
     private ExecutorService analysisExecutor;
     private boolean cameraBinding = false;
     private int frameCounter = 0;
+    // Reused by the single-threaded camera analyzer to avoid per-frame allocations.
+    private final int[] colorVoteCounts = new int[9];
     private volatile int cameraLuma = -1;
     private volatile String cameraStatus = "";
 
@@ -491,7 +493,11 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
         }, ContextCompat.getMainExecutor(app));
     }
 
-    /** Samples the center 24x24 patch from YUV_420_888 to compute luma + dominant target badge color. */
+    /**
+     * Samples individual pixels in the center patch and uses color voting instead of averaging
+     * the whole patch. This helps a small marker remain detectable when its edges mix with the
+     * surrounding camera image.
+     */
     private void analyzeFrame(ImageProxy image) {
         try {
             if ((++frameCounter & 1) == 0) {
@@ -508,7 +514,10 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
                     int x0 = Math.max(0, w / 2 - 12);
                     int y0 = Math.max(0, h / 2 - 12);
 
-                    int sumY = 0, sumU = 0, sumV = 0, n = 0;
+                    for (int i = 0; i < colorVoteCounts.length; i++) colorVoteCounts[i] = 0;
+
+                    int sumY = 0;
+                    int samples = 0;
                     for (int y = 0; y < 24; y += 2) {
                         int py = y0 + y;
                         int uy = py >> 1;
@@ -518,29 +527,56 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
                             int yi = py * yRow + px * yPix;
                             int ui = uy * uRow + ux * uPix;
                             int vi = uy * vRow + ux * vPix;
-                            if (yi >= 0 && yi < yBuf.limit()
-                                    && ui >= 0 && ui < uBuf.limit()
-                                    && vi >= 0 && vi < vBuf.limit()) {
-                                sumY += yBuf.get(yi) & 0xFF;
-                                sumU += uBuf.get(ui) & 0xFF;
-                                sumV += vBuf.get(vi) & 0xFF;
-                                n++;
+                            if (yi < 0 || yi >= yBuf.limit()
+                                    || ui < 0 || ui >= uBuf.limit()
+                                    || vi < 0 || vi >= vBuf.limit()) {
+                                continue;
+                            }
+
+                            int yy = yBuf.get(yi) & 0xFF;
+                            int uu = (uBuf.get(ui) & 0xFF) - 128;
+                            int vv = (vBuf.get(vi) & 0xFF) - 128;
+                            sumY += yy;
+                            samples++;
+
+                            int r = yy + ((359 * vv) >> 8);
+                            int g = yy - ((88 * uu + 183 * vv) >> 8);
+                            int b = yy + ((454 * uu) >> 8);
+                            r = r < 0 ? 0 : (r > 255 ? 255 : r);
+                            g = g < 0 ? 0 : (g > 255 ? 255 : g);
+                            b = b < 0 ? 0 : (b > 255 ? 255 : b);
+
+                            int color = classifyTargetColor(r, g, b);
+                            if (color > LanRoomManager.COLOR_NONE
+                                    && color < colorVoteCounts.length) {
+                                colorVoteCounts[color]++;
                             }
                         }
                     }
-                    if (n > 0) {
-                        int avgY = sumY / n;
-                        int avgU = (sumU / n) - 128;
-                        int avgV = (sumV / n) - 128;
-                        cameraLuma = avgY;
 
-                        int r = avgY + ((359 * avgV) >> 8);
-                        int g = avgY - ((88 * avgU + 183 * avgV) >> 8);
-                        int b = avgY + ((454 * avgU) >> 8);
-                        r = r < 0 ? 0 : (r > 255 ? 255 : r);
-                        g = g < 0 ? 0 : (g > 255 ? 255 : g);
-                        b = b < 0 ? 0 : (b > 255 ? 255 : b);
-                        int candidate = classifyTargetColor(r, g, b);
+                    if (samples > 0) {
+                        cameraLuma = sumY / samples;
+
+                        int bestColor = LanRoomManager.COLOR_NONE;
+                        int bestVotes = 0;
+                        int secondVotes = 0;
+                        for (int color = 1; color < colorVoteCounts.length; color++) {
+                            int votes = colorVoteCounts[color];
+                            if (votes > bestVotes) {
+                                secondVotes = bestVotes;
+                                bestVotes = votes;
+                                bestColor = color;
+                            } else if (votes > secondVotes) {
+                                secondVotes = votes;
+                            }
+                        }
+
+                        // Reject weak or mixed-color patches instead of guessing from an average.
+                        boolean confident = bestVotes >= 24
+                                && bestVotes >= samples * 0.18f
+                                && bestVotes >= secondVotes * 1.35f;
+                        int candidate = confident ? bestColor : LanRoomManager.COLOR_NONE;
+
                         if (candidate == LanRoomManager.COLOR_NONE) {
                             candidateTargetColor = LanRoomManager.COLOR_NONE;
                             candidateColorFrames = 0;
@@ -562,13 +598,26 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
         }
     }
 
+    /** Converts one RGB pixel to the app's eight marker-color IDs without allocating an HSV array. */
     private static int classifyTargetColor(int r, int g, int b) {
-        float[] hsv = new float[3];
-        Color.RGBToHSV(r, g, b, hsv);
-        float hue = hsv[0];
-        float saturation = hsv[1];
-        float value = hsv[2];
-        if (saturation < 0.30f || value < 0.22f) return LanRoomManager.COLOR_NONE;
+        int max = Math.max(r, Math.max(g, b));
+        int min = Math.min(r, Math.min(g, b));
+        int delta = max - min;
+        if (max < 56 || max == 0 || delta / (float) max < 0.30f) {
+            return LanRoomManager.COLOR_NONE;
+        }
+
+        float hue;
+        if (delta == 0) {
+            hue = 0f;
+        } else if (max == r) {
+            hue = 60f * (((g - b) / (float) delta) % 6f);
+        } else if (max == g) {
+            hue = 60f * (((b - r) / (float) delta) + 2f);
+        } else {
+            hue = 60f * (((r - g) / (float) delta) + 4f);
+        }
+        if (hue < 0f) hue += 360f;
 
         if (hue < 12f || hue >= 345f) return LanRoomManager.COLOR_RED;
         if (hue < 38f) return LanRoomManager.COLOR_ORANGE;
