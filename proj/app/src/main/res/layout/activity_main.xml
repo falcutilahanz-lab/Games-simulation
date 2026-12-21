@@ -18,6 +18,24 @@
         android:layout_height="match_parent"
         android:visibility="gone" />
 
+    <!-- Live multiplayer scoreboard; hidden in practice mode -->
+    <TextView
+        android:id="@+id/tvMatchScoreboard"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|center_horizontal"
+        android:layout_marginStart="12dp"
+        android:layout_marginTop="92dp"
+        android:layout_marginEnd="12dp"
+        android:background="#CC101820"
+        android:gravity="center"
+        android:maxLines="8"
+        android:padding="8dp"
+        android:text="TEAM A  0 PTS  ·  0 HITS&#10;TEAM B  0 PTS  ·  0 HITS"
+        android:textColor="#FFFFFF"
+        android:textSize="11sp"
+        android:visibility="gone" />
+
     <!-- Small in-match exit button (top-left edge under HP) -->
     <Button
         android:id="@+id/btnLeaveMatch"
