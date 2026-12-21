@@ -55,6 +55,7 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
     private TextView tvLobbyStatus;
     private TextView tvRoomCode;
     private TextView tvRoomPlayers;
+    private TextView tvMatchScoreboard;
     private EditText etPlayerName;
     private EditText etRoomCode;
     private EditText etHostIp;
@@ -113,6 +114,7 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
         tvLobbyStatus = findViewById(R.id.tvLobbyStatus);
         tvRoomCode = findViewById(R.id.tvRoomCode);
         tvRoomPlayers = findViewById(R.id.tvRoomPlayers);
+        tvMatchScoreboard = findViewById(R.id.tvMatchScoreboard);
         etPlayerName = findViewById(R.id.etPlayerName);
         etRoomCode = findViewById(R.id.etRoomCode);
         etHostIp = findViewById(R.id.etHostIp);
@@ -407,6 +409,7 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
         btnLeaveMatch.setText("PAUSE");
         btnLeaveMatch.setVisibility(View.VISIBLE);
         gameView.setVisibility(View.VISIBLE);
+        tvMatchScoreboard.setVisibility(roomManager.isActive() ? View.VISIBLE : View.GONE);
         gameView.requestMatchReset();
         gameView.setInputEnabled(true);
     }
@@ -419,6 +422,28 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
                                List<LanRoomManager.PlayerInfo> players) {
         showRoomGroup(isHost);
         tvRoomCode.setText(localIp != null && !localIp.isEmpty() ? "CODE " + roomCode + "  (" + localIp + ")" : "CODE " + roomCode);
+
+        int teamAScore = 0, teamBScore = 0, teamAHits = 0, teamBHits = 0;
+        StringBuilder scoreboard = new StringBuilder();
+        for (LanRoomManager.PlayerInfo p : players) {
+            if (p.teamId == LanRoomManager.TEAM_A) {
+                teamAScore += p.score;
+                teamAHits += p.hits;
+            } else if (p.teamId == LanRoomManager.TEAM_B) {
+                teamBScore += p.score;
+                teamBHits += p.hits;
+            }
+        }
+        scoreboard.append("TEAM A  ").append(teamAScore).append(" PTS  ·  ")
+                .append(teamAHits).append(" HITS")
+                .append("\\nTEAM B  ").append(teamBScore).append(" PTS  ·  ")
+                .append(teamBHits).append(" HITS");
+        for (LanRoomManager.PlayerInfo p : players) {
+            scoreboard.append("\\n").append(p.name).append(" (")
+                    .append(LanRoomManager.teamName(p.teamId)).append(")  ")
+                    .append(p.score).append(" PTS / ").append(p.hits).append(" HITS");
+        }
+        tvMatchScoreboard.setText(scoreboard.toString());
 
         StringBuilder sb = new StringBuilder();
         for (LanRoomManager.PlayerInfo p : players) {
@@ -445,6 +470,7 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
         gameView.setTargetPlayers(namesByColor, teamsByColor, hpByColor);
         gameView.setEnemyColorMask(roomManager.getEnemyColorMask());
         gameView.setRoomHudText("ROOM " + roomCode + " · " + players.size() + "P");
+        if (inMatch && roomManager.isActive()) tvMatchScoreboard.setVisibility(View.VISIBLE);
     }
 
     @Override
@@ -472,7 +498,18 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
     }
 
     @Override
+    public void onMatchEnded(int winningTeamId) {
+        String winner = LanRoomManager.teamName(winningTeamId);
+        new AlertDialog.Builder(this)
+                .setTitle("MATCH COMPLETE")
+                .setMessage(winner + " WINS!\\n\\nFinal scores are shown on the scoreboard.")
+                .setPositiveButton("OK", null)
+                .show();
+    }
+
+    @Override
     public void onMatchReset() {
+        tvMatchScoreboard.setVisibility(View.GONE);
         gameView.requestMatchReset();
     }
 
@@ -485,6 +522,7 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
         roomManager.close();
         gameView.setEnemyColorMask(0);
         gameView.setRoomHudText("");
+        tvMatchScoreboard.setVisibility(View.GONE);
         gameView.setInputEnabled(false);
         gameView.setVisibility(View.GONE);
         btnLeaveMatch.setVisibility(View.GONE);
@@ -501,6 +539,7 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
         }
         gameView.setEnemyColorMask(0);
         gameView.setRoomHudText("");
+        tvMatchScoreboard.setVisibility(View.GONE);
         gameView.setInputEnabled(false);
         gameView.setVisibility(View.GONE);
         btnLeaveMatch.setVisibility(View.GONE);
