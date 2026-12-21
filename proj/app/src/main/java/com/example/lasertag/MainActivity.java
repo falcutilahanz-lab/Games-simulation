@@ -78,7 +78,7 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
     private boolean sfxEnabled = true;
     private boolean vibrateEnabled = true;
     private boolean requireColorMatch = true;
-    private int shotDamage = 25;
+    private int shotDamage = 15;
     private AlertDialog pauseDialog;
     private String roundHudText = "";
 
@@ -194,11 +194,11 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
         });
 
         btnToggleDamage.setOnClickListener(v -> {
-            if (shotDamage == 25) shotDamage = 50;
-            else if (shotDamage == 50) shotDamage = 20;
-            else shotDamage = 25;
+            if (shotDamage == 10) shotDamage = 15;
+            else if (shotDamage == 15) shotDamage = 20;
+            else shotDamage = 10;
             roomManager.setShotDamage(shotDamage);
-            btnToggleDamage.setText("DMG: " + shotDamage);
+            btnToggleDamage.setText("DMG: " + shotDamage + " (LOWER = MORE HP)");
             saveSettings();
         });
 
@@ -251,8 +251,8 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
     private void loadSavedSettings() {
         android.content.SharedPreferences prefs = getSharedPreferences("game_settings", MODE_PRIVATE);
         requireColorMatch = prefs.getBoolean("require_color_match", true);
-        shotDamage = prefs.getInt("shot_damage", 25);
-        if (shotDamage != 20 && shotDamage != 25 && shotDamage != 50) shotDamage = 25;
+        shotDamage = prefs.getInt("shot_damage", 15);
+        if (shotDamage != 10 && shotDamage != 15 && shotDamage != 20) shotDamage = 15;
         sfxEnabled = prefs.getBoolean("sfx_enabled", true);
         vibrateEnabled = prefs.getBoolean("vibrate_enabled", true);
 
