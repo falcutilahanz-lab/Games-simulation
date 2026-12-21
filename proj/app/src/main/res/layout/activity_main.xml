@@ -72,6 +72,15 @@
             android:gravity="center"
             android:orientation="vertical">
 
+            <Button
+                android:id="@+id/btnSelectTeamColor"
+                android:layout_width="240dp"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:backgroundTint="#455A64"
+                android:text="TEAM COLOR: CYAN"
+                android:textColor="#FFFFFF" />
+
             <EditText
                 android:id="@+id/etPlayerName"
                 android:layout_width="240dp"
