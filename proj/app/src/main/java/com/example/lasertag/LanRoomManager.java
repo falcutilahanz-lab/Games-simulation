@@ -60,9 +60,14 @@ public final class LanRoomManager {
     public static final int COLOR_GREEN = 2;
     public static final int COLOR_CYAN = 3;
     public static final int COLOR_YELLOW = 4;
+    public static final int COLOR_BLUE = 5;
+    public static final int COLOR_PURPLE = 6;
+    public static final int COLOR_ORANGE = 7;
+    public static final int COLOR_PINK = 8;
 
     private static final String CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ";
-    private static final int[] COLOR_CYCLE = { COLOR_CYAN, COLOR_RED, COLOR_GREEN, COLOR_YELLOW };
+    private static final int[] COLOR_CYCLE = { COLOR_CYAN, COLOR_RED, COLOR_GREEN, COLOR_YELLOW,
+            COLOR_BLUE, COLOR_PURPLE, COLOR_ORANGE, COLOR_PINK };
 
     public static final class PlayerInfo {
         public final int id;
@@ -100,6 +105,7 @@ public final class LanRoomManager {
     private volatile String roomCode = "";
     private volatile int localPlayerId = -1;
     private volatile int localColorId = COLOR_NONE;
+    private volatile int preferredColorId = COLOR_CYAN;
     private volatile int localScore = 0;
     private volatile String localIp = "";
     private volatile int shotDamage = SHOT_DAMAGE;
@@ -164,6 +170,10 @@ public final class LanRoomManager {
             case COLOR_GREEN:  return "GREEN";
             case COLOR_CYAN:   return "CYAN";
             case COLOR_YELLOW: return "YELLOW";
+            case COLOR_BLUE:   return "BLUE";
+            case COLOR_PURPLE: return "PURPLE";
+            case COLOR_ORANGE: return "ORANGE";
+            case COLOR_PINK:   return "PINK";
             default:           return "NONE";
         }
     }
@@ -174,6 +184,10 @@ public final class LanRoomManager {
             case COLOR_GREEN:  return 0xFF34C759;
             case COLOR_CYAN:   return 0xFF00E5FF;
             case COLOR_YELLOW: return 0xFFFFCC00;
+            case COLOR_BLUE:   return 0xFF2979FF;
+            case COLOR_PURPLE: return 0xFFAA00FF;
+            case COLOR_ORANGE: return 0xFFFF9100;
+            case COLOR_PINK:   return 0xFFFF4081;
             default:           return 0xFFFFFFFF;
         }
     }
@@ -183,6 +197,9 @@ public final class LanRoomManager {
     public String getRoomCode() { return roomCode; }
     public int getLocalPlayerId() { return localPlayerId; }
     public int getLocalColorId() { return localColorId; }
+    public void setPreferredColorId(int colorId) {
+        if (colorId >= COLOR_RED && colorId <= COLOR_PINK) preferredColorId = colorId;
+    }
     public String getLocalIp() { return localIp; }
     public int getShotDamage() { return shotDamage; }
     public void setShotDamage(int dmg) { shotDamage = Math.max(5, Math.min(100, dmg)); }
@@ -213,7 +230,7 @@ public final class LanRoomManager {
         isHost = true;
         roomCode = generateCode();
         localPlayerId = 1;
-        localColorId = COLOR_CYCLE[0];
+        localColorId = preferredColorId;
         localScore = 0;
         localIp = findLocalIpv4();
 
@@ -298,16 +315,25 @@ public final class LanRoomManager {
             }
             int pid;
             int colorId;
-            String pname = sanitize(joinLine.substring(5), "PLAYER");
+            String[] joinParts = joinLine.split("\\|", 3);
+            String pname = sanitize(joinParts.length > 1 ? joinParts[1] : "PLAYER", "PLAYER");
+            int requestedColor = joinParts.length > 2
+                    ? parseIntSafe(joinParts[2], COLOR_NONE) : COLOR_NONE;
             synchronized (hostPlayers) {
                 if (hostPlayers.size() >= MAX_PLAYERS) {
-                    out.write("FULL\n");
+                    out.write("FULL\\n");
+                    out.flush();
+                    sock.close();
+                    return;
+                }
+                colorId = pickNextColor(requestedColor);
+                if (colorId == COLOR_NONE) {
+                    out.write("COLORS_FULL\\n");
                     out.flush();
                     sock.close();
                     return;
                 }
                 pid = nextId++;
-                colorId = pickNextColor();
                 hostPlayers.add(new PlayerInfo(pid, pname, colorId, MAX_HP, 0));
             }
             session = new ClientSession(pid, sock, out);
@@ -373,21 +399,27 @@ public final class LanRoomManager {
         }
     }
 
-    private int pickNextColor() {
-        // Prefer an unused color from COLOR_CYCLE
-        for (int c : COLOR_CYCLE) {
+    private int pickNextColor(int requestedColor) {
+        for (PlayerInfo p : hostPlayers) {
+            if (p.colorId == requestedColor) {
+                requestedColor = COLOR_NONE;
+                break;
+            }
+        }
+        if (requestedColor >= COLOR_RED && requestedColor <= COLOR_PINK) return requestedColor;
+        for (int color : COLOR_CYCLE) {
             boolean used = false;
             for (PlayerInfo p : hostPlayers) {
-                if (p.colorId == c) { used = true; break; }
+                if (p.colorId == color) { used = true; break; }
             }
-            if (!used) return c;
+            if (!used) return color;
         }
-        return COLOR_CYCLE[(nextId - 1) % COLOR_CYCLE.length];
+        return COLOR_NONE;
     }
 
     private void processShotOnHost(int shooterId, int targetColorId) {
         boolean needColor = requireColorMatch;
-        if (needColor && targetColorId == COLOR_NONE) return;
+        if (needColor && (targetColorId < COLOR_RED || targetColorId > COLOR_PINK)) return;
         int dmg = shotDamage;
         PlayerInfo shooter = null;
         PlayerInfo target = null;
@@ -464,6 +496,11 @@ public final class LanRoomManager {
     //  CLIENT / JOIN
     // =====================================================================================
     public void joinRoom(String rawCode, String rawName, String optionalHostIp) {
+        joinRoom(rawCode, rawName, optionalHostIp, preferredColorId);
+    }
+
+    public void joinRoom(String rawCode, String rawName, String optionalHostIp, int requestedColorId) {
+        setPreferredColorId(requestedColorId);
         close();
         String code = rawCode == null ? "" : rawCode.trim().toUpperCase();
         if (code.length() != 4) {
@@ -479,15 +516,15 @@ public final class LanRoomManager {
 
         if (!manualIp.isEmpty()) {
             postStatus("Connecting to " + manualIp + "...");
-            ioPool.execute(() -> connectClient(manualIp, TCP_PORT, name));
+            ioPool.execute(() -> connectClient(manualIp, TCP_PORT, name, preferredColorId));
         } else {
             postStatus("Searching Wi-Fi for room " + code + "...");
-            discoverThread = new Thread(() -> discoverAndConnect(code, name), "LanDiscover");
+            discoverThread = new Thread(() -> discoverAndConnect(code, name, preferredColorId), "LanDiscover");
             discoverThread.start();
         }
     }
 
-    private void discoverAndConnect(String code, String name) {
+    private void discoverAndConnect(String code, String name, int requestedColorId) {
         DatagramSocket ds = null;
         try {
             ds = new DatagramSocket(null);
@@ -505,7 +542,7 @@ public final class LanRoomManager {
                     if (parts.length >= 3 && code.equals(parts[1])) {
                         String hostIp = pkt.getAddress().getHostAddress();
                         int port = parseIntSafe(parts[2], TCP_PORT);
-                        connectClient(hostIp, port, name);
+                        connectClient(hostIp, port, name, requestedColorId);
                         return;
                     }
                 }
@@ -522,7 +559,7 @@ public final class LanRoomManager {
         }
     }
 
-    private void connectClient(String hostIp, int port, String name) {
+    private void connectClient(String hostIp, int port, String name, int requestedColorId) {
         try {
             Socket sock = new Socket();
             sock.connect(new InetSocketAddress(hostIp, port), 4000);
@@ -533,7 +570,7 @@ public final class LanRoomManager {
             BufferedReader in = new BufferedReader(
                     new InputStreamReader(sock.getInputStream(), StandardCharsets.UTF_8));
 
-            sendClientLine("JOIN|" + name);
+            sendClientLine("JOIN|" + name + "|" + requestedColorId);
             clientReadThread = Thread.currentThread();
 
             String line;
@@ -549,6 +586,8 @@ public final class LanRoomManager {
     private void handleClientLine(String line) {
         if (line.equals("FULL")) {
             postDisconnected("Room is full (max " + MAX_PLAYERS + " players).");
+        } else if (line.equals("COLORS_FULL")) {
+            postDisconnected("All team colors are already taken. Try another room.");
         } else if (line.startsWith("WELCOME|")) {
             String[] p = line.split("\\|");
             if (p.length >= 4) {
@@ -631,7 +670,7 @@ public final class LanRoomManager {
     // =====================================================================================
     public void sendShot(int detectedColorId) {
         if (!active) return;
-        if (requireColorMatch && detectedColorId == COLOR_NONE) return;
+        if (requireColorMatch && (detectedColorId < COLOR_RED || detectedColorId > COLOR_PINK)) return;
         if (isHost) {
             ioPool.execute(() -> processShotOnHost(localPlayerId, detectedColorId));
         } else {
