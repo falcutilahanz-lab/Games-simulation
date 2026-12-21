@@ -189,6 +189,7 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
     private volatile int enemyColorMask = 0;
     private volatile String[] targetNamesByColor = new String[9];
     private volatile int[] targetTeamsByColor = new int[9];
+    private volatile int[] targetHpByColor = new int[9];
     private volatile int detectedTargetColor = LanRoomManager.COLOR_NONE;
     private int candidateTargetColor = LanRoomManager.COLOR_NONE;
     private int candidateColorFrames = 0;
@@ -355,9 +356,10 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
         enemyColorMask = mask;
     }
 
-    public void setTargetPlayers(String[] namesByColor, int[] teamsByColor) {
+    public void setTargetPlayers(String[] namesByColor, int[] teamsByColor, int[] hpByColor) {
         targetNamesByColor = namesByColor == null ? new String[9] : namesByColor.clone();
         targetTeamsByColor = teamsByColor == null ? new int[9] : teamsByColor.clone();
+        targetHpByColor = hpByColor == null ? new int[9] : hpByColor.clone();
     }
 
     public void setRoomHudText(String label) {
@@ -1724,21 +1726,35 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
 
             String[] names = targetNamesByColor;
             int[] teams = targetTeamsByColor;
+            int[] targetHp = targetHpByColor;
             String targetName = detColor < names.length ? names[detColor] : null;
             int targetTeam = detColor < teams.length ? teams[detColor] : 0;
             if (targetName != null && !targetName.isEmpty()) {
                 String teamLabel = targetTeam == LanRoomManager.TEAM_B ? "TEAM B" : "TEAM A";
-                String playerLabel = targetName + "  ·  " + teamLabel;
-                text.setTextSize(27f * u);
-                float labelWidth = Math.min(sw * 0.82f, text.measureText(playerLabel) + 28f * density);
+                int hp = detColor < targetHp.length ? Math.max(0, Math.min(100, targetHp[detColor])) : 0;
+                String playerLabel = targetName + "  ·  " + teamLabel + "  ·  " + hp + " HP";
+                text.setTextSize(25f * u);
+                float labelWidth = Math.min(sw * 0.86f, text.measureText(playerLabel) + 30f * density);
                 float labelY = cy + r1 + 48f * u;
-                float labelH = 38f * u;
-                fill.setColor(0xCC101820);
-                c.drawRoundRect(sw * 0.5f - labelWidth * 0.5f, labelY,
-                        sw * 0.5f + labelWidth * 0.5f, labelY + labelH,
+                float labelH = 52f * u;
+                float left = sw * 0.5f - labelWidth * 0.5f;
+                fill.setColor(0xE6101820);
+                c.drawRoundRect(left, labelY, left + labelWidth, labelY + labelH,
                         10f * density, 10f * density, fill);
                 text.setColor(enemyLocked ? 0xFFFF8A80 : 0xFF8BE9FF);
-                c.drawText(playerLabel, sw * 0.5f, labelY + labelH * 0.73f, text);
+                c.drawText(playerLabel, sw * 0.5f, labelY + 25f * u, text);
+
+                float barLeft = left + 12f * density;
+                float barRight = left + labelWidth - 12f * density;
+                float barTop = labelY + 34f * u;
+                float barBottom = labelY + 43f * u;
+                fill.setColor(0x77000000);
+                c.drawRoundRect(barLeft, barTop, barRight, barBottom, 5f * density, 5f * density, fill);
+                if (hp > 0) {
+                    fill.setColor(hp > 35 ? 0xFF35D07F : 0xFFFF5252);
+                    c.drawRoundRect(barLeft, barTop, barLeft + (barRight - barLeft) * (hp / 100f),
+                            barBottom, 5f * density, 5f * density, fill);
+                }
             }
         }
 
