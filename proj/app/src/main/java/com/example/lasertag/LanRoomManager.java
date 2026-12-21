@@ -65,6 +65,9 @@ public final class LanRoomManager {
     public static final int COLOR_ORANGE = 7;
     public static final int COLOR_PINK = 8;
 
+    public static final int TEAM_A = 1;
+    public static final int TEAM_B = 2;
+
     private static final String CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ";
     private static final int[] COLOR_CYCLE = { COLOR_CYAN, COLOR_RED, COLOR_GREEN, COLOR_YELLOW,
             COLOR_BLUE, COLOR_PURPLE, COLOR_ORANGE, COLOR_PINK };
@@ -73,13 +76,15 @@ public final class LanRoomManager {
         public final int id;
         public final String name;
         public final int colorId;
+        public final int teamId;
         public int hp;
         public int score;
 
-        public PlayerInfo(int id, String name, int colorId, int hp, int score) {
+        public PlayerInfo(int id, String name, int colorId, int teamId, int hp, int score) {
             this.id = id;
             this.name = name;
             this.colorId = colorId;
+            this.teamId = teamId;
             this.hp = hp;
             this.score = score;
         }
@@ -106,6 +111,8 @@ public final class LanRoomManager {
     private volatile int localPlayerId = -1;
     private volatile int localColorId = COLOR_NONE;
     private volatile int preferredColorId = COLOR_CYAN;
+    private volatile int preferredTeamId = TEAM_A;
+    private volatile int localTeamId = TEAM_A;
     private volatile int localScore = 0;
     private volatile String localIp = "";
     private volatile int shotDamage = SHOT_DAMAGE;
@@ -200,6 +207,11 @@ public final class LanRoomManager {
     public void setPreferredColorId(int colorId) {
         if (colorId >= COLOR_RED && colorId <= COLOR_PINK) preferredColorId = colorId;
     }
+    public void setPreferredTeamId(int teamId) {
+        if (teamId == TEAM_A || teamId == TEAM_B) preferredTeamId = teamId;
+    }
+    public int getLocalTeamId() { return localTeamId; }
+    public static String teamName(int teamId) { return teamId == TEAM_B ? "TEAM B" : "TEAM A"; }
     public String getLocalIp() { return localIp; }
     public int getShotDamage() { return shotDamage; }
     public void setShotDamage(int dmg) { shotDamage = Math.max(5, Math.min(100, dmg)); }
@@ -210,7 +222,7 @@ public final class LanRoomManager {
     public synchronized int getEnemyColorMask() {
         int mask = 0;
         for (PlayerInfo p : cachedPlayers) {
-            if (p.id != localPlayerId && p.hp > 0 && p.colorId > 0) {
+            if (p.id != localPlayerId && p.teamId != localTeamId && p.hp > 0 && p.colorId > 0) {
                 mask |= (1 << p.colorId);
             }
         }
@@ -231,13 +243,14 @@ public final class LanRoomManager {
         roomCode = generateCode();
         localPlayerId = 1;
         localColorId = preferredColorId;
+        localTeamId = preferredTeamId;
         localScore = 0;
         localIp = findLocalIpv4();
 
         String name = sanitize(rawName, "HOST");
         synchronized (hostPlayers) {
             hostPlayers.clear();
-            hostPlayers.add(new PlayerInfo(1, name, localColorId, MAX_HP, 0));
+            hostPlayers.add(new PlayerInfo(1, name, localColorId, localTeamId, MAX_HP, 0));
         }
         nextId = 2;
         syncCachedFromHost();
@@ -315,10 +328,14 @@ public final class LanRoomManager {
             }
             int pid;
             int colorId;
-            String[] joinParts = joinLine.split("\\|", 3);
+            int teamId;
+            String[] joinParts = joinLine.split("\\|", 4);
             String pname = sanitize(joinParts.length > 1 ? joinParts[1] : "PLAYER", "PLAYER");
             int requestedColor = joinParts.length > 2
                     ? parseIntSafe(joinParts[2], COLOR_NONE) : COLOR_NONE;
+            int requestedTeam = joinParts.length > 3
+                    ? parseIntSafe(joinParts[3], TEAM_A) : TEAM_A;
+            if (requestedTeam != TEAM_A && requestedTeam != TEAM_B) requestedTeam = TEAM_A;
             synchronized (hostPlayers) {
                 if (hostPlayers.size() >= MAX_PLAYERS) {
                     out.write("FULL\\n");
@@ -334,11 +351,12 @@ public final class LanRoomManager {
                     return;
                 }
                 pid = nextId++;
-                hostPlayers.add(new PlayerInfo(pid, pname, colorId, MAX_HP, 0));
+                teamId = requestedTeam;
+                hostPlayers.add(new PlayerInfo(pid, pname, colorId, teamId, MAX_HP, 0));
             }
             session = new ClientSession(pid, sock, out);
             sessions.add(session);
-            session.send("WELCOME|" + pid + "|" + roomCode + "|" + colorId);
+            session.send("WELCOME|" + pid + "|" + roomCode + "|" + colorId + "|" + teamId);
             broadcastRoster();
 
             String line;
@@ -426,7 +444,7 @@ public final class LanRoomManager {
         synchronized (hostPlayers) {
             for (PlayerInfo p : hostPlayers) {
                 if (p.id == shooterId) shooter = p;
-                if (p.id != shooterId && p.hp > 0 && target == null) {
+                if (p.id != shooterId && p.teamId != shooter.teamId && p.hp > 0 && target == null) {
                     if (!needColor || p.colorId == targetColorId) {
                         target = p;
                     }
@@ -468,6 +486,7 @@ public final class LanRoomManager {
                 sb.append(p.id).append(',')
                   .append(p.name).append(',')
                   .append(p.colorId).append(',')
+                  .append(p.teamId).append(',')
                   .append(p.hp).append(',')
                   .append(p.score);
             }
@@ -486,7 +505,7 @@ public final class LanRoomManager {
             cachedPlayers.clear();
             synchronized (hostPlayers) {
                 for (PlayerInfo p : hostPlayers) {
-                    cachedPlayers.add(new PlayerInfo(p.id, p.name, p.colorId, p.hp, p.score));
+                    cachedPlayers.add(new PlayerInfo(p.id, p.name, p.colorId, p.teamId, p.hp, p.score));
                 }
             }
         }
@@ -500,7 +519,12 @@ public final class LanRoomManager {
     }
 
     public void joinRoom(String rawCode, String rawName, String optionalHostIp, int requestedColorId) {
+        joinRoom(rawCode, rawName, optionalHostIp, requestedColorId, preferredTeamId);
+    }
+
+    public void joinRoom(String rawCode, String rawName, String optionalHostIp, int requestedColorId, int requestedTeamId) {
         setPreferredColorId(requestedColorId);
+        setPreferredTeamId(requestedTeamId);
         close();
         String code = rawCode == null ? "" : rawCode.trim().toUpperCase();
         if (code.length() != 4) {
@@ -516,15 +540,15 @@ public final class LanRoomManager {
 
         if (!manualIp.isEmpty()) {
             postStatus("Connecting to " + manualIp + "...");
-            ioPool.execute(() -> connectClient(manualIp, TCP_PORT, name, preferredColorId));
+            ioPool.execute(() -> connectClient(manualIp, TCP_PORT, name, preferredColorId, preferredTeamId));
         } else {
             postStatus("Searching Wi-Fi for room " + code + "...");
-            discoverThread = new Thread(() -> discoverAndConnect(code, name, preferredColorId), "LanDiscover");
+            discoverThread = new Thread(() -> discoverAndConnect(code, name, preferredColorId, preferredTeamId), "LanDiscover");
             discoverThread.start();
         }
     }
 
-    private void discoverAndConnect(String code, String name, int requestedColorId) {
+    private void discoverAndConnect(String code, String name, int requestedColorId, int requestedTeamId) {
         DatagramSocket ds = null;
         try {
             ds = new DatagramSocket(null);
@@ -542,7 +566,7 @@ public final class LanRoomManager {
                     if (parts.length >= 3 && code.equals(parts[1])) {
                         String hostIp = pkt.getAddress().getHostAddress();
                         int port = parseIntSafe(parts[2], TCP_PORT);
-                        connectClient(hostIp, port, name, requestedColorId);
+                        connectClient(hostIp, port, name, requestedColorId, requestedTeamId);
                         return;
                     }
                 }
@@ -559,7 +583,7 @@ public final class LanRoomManager {
         }
     }
 
-    private void connectClient(String hostIp, int port, String name, int requestedColorId) {
+    private void connectClient(String hostIp, int port, String name, int requestedColorId, int requestedTeamId) {
         try {
             Socket sock = new Socket();
             sock.connect(new InetSocketAddress(hostIp, port), 4000);
@@ -570,7 +594,7 @@ public final class LanRoomManager {
             BufferedReader in = new BufferedReader(
                     new InputStreamReader(sock.getInputStream(), StandardCharsets.UTF_8));
 
-            sendClientLine("JOIN|" + name + "|" + requestedColorId);
+            sendClientLine("JOIN|" + name + "|" + requestedColorId + "|" + requestedTeamId);
             clientReadThread = Thread.currentThread();
 
             String line;
@@ -594,8 +618,9 @@ public final class LanRoomManager {
                 localPlayerId = parseIntSafe(p[1], -1);
                 roomCode = p[2];
                 localColorId = parseIntSafe(p[3], COLOR_RED);
+                localTeamId = p.length >= 5 ? parseIntSafe(p[4], TEAM_A) : TEAM_A;
                 localScore = 0;
-                postStatus("Joined " + roomCode + "! Wear/show " + colorName(localColorId) + ".");
+                postStatus("Joined " + roomCode + " as " + teamName(localTeamId) + ". Wear/show " + colorName(localColorId) + ".");
             }
         } else if (line.startsWith("ROSTER|")) {
             parseRoster(line.substring(7));
@@ -636,13 +661,14 @@ public final class LanRoomManager {
             String[] entries = payload.split(";");
             for (String e : entries) {
                 String[] f = e.split(",");
-                if (f.length >= 5) {
+                if (f.length >= 6) {
                     cachedPlayers.add(new PlayerInfo(
                             parseIntSafe(f[0], -1),
                             f[1],
                             parseIntSafe(f[2], COLOR_NONE),
-                            parseIntSafe(f[3], MAX_HP),
-                            parseIntSafe(f[4], 0)
+                            parseIntSafe(f[3], TEAM_A),
+                            parseIntSafe(f[4], MAX_HP),
+                            parseIntSafe(f[5], 0)
                     ));
                 }
             }
