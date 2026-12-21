@@ -187,6 +187,10 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
     private volatile ShotListener shotListener;
     private volatile int enemyColorMask = 0;
     private volatile int detectedTargetColor = LanRoomManager.COLOR_NONE;
+    /** The detected color stays "locked" for a short time so it does not flicker between frames. */
+    private volatile long lockHoldUntilMs = 0L;
+    private static final long LOCK_HOLD_MS = 250L;
+    private final int[] colorVotes = new int[5]; // analysis thread only
     private volatile String roomHudText = "";
 
     private float damageFlash = 0f;
@@ -381,7 +385,7 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
     }
 
     public int getDetectedTargetColor() {
-        return detectedTargetColor;
+        return lockedColor();
     }
 
     public void setSfxEnabled(boolean enabled) {
@@ -470,16 +474,18 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
                 analysis.setAnalyzer(analysisExecutor, this::analyzeFrame);
 
                 cameraProvider.unbindAll();
+                boolean analysisOk = true;
                 try {
                     cameraProvider.bindToLifecycle(lifecycleOwner,
                             CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis);
                 } catch (Exception two) {
+                    analysisOk = false;
                     analysis.clearAnalyzer();
                     cameraProvider.unbindAll();
                     cameraProvider.bindToLifecycle(lifecycleOwner,
                             CameraSelector.DEFAULT_BACK_CAMERA, preview);
                 }
-                cameraStatus = "";
+                cameraStatus = analysisOk ? "" : "COLOR LOCK UNAVAILABLE (camera analysis failed)";
             } catch (Exception e) {
                 cameraStatus = "CAMERA ERROR";
                 cameraBinding = false;
@@ -487,7 +493,22 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
         }, ContextCompat.getMainExecutor(app));
     }
 
-    /** Samples the center 24x24 patch from YUV_420_888 to compute luma + dominant target badge color. */
+    /** Detected badge color, or COLOR_NONE once the short hold time has expired. */
+    private int lockedColor() {
+        return (System.nanoTime() / 1000000L < lockHoldUntilMs)
+                ? detectedTargetColor : LanRoomManager.COLOR_NONE;
+    }
+
+    private static int clamp255(int v) {
+        return v < 0 ? 0 : (v > 255 ? 255 : v);
+    }
+
+    /**
+     * Samples a 48x48 patch at the center of the YUV_420_888 frame (16x16 sample points). Every
+     * sample point votes for a badge color by HUE, and a color wins when at least 20% of the
+     * samples agree. This is much more tolerant than averaging the patch (a badge only needs to
+     * fill part of the crosshair area, and washed-out screen colors still keep their hue).
+     */
     private void analyzeFrame(ImageProxy image) {
         try {
             if ((++frameCounter & 1) == 0) {
@@ -501,15 +522,20 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
                     int vRow = planes[2].getRowStride(), vPix = planes[2].getPixelStride();
                     int w = image.getWidth();
                     int h = image.getHeight();
-                    int x0 = Math.max(0, w / 2 - 12);
-                    int y0 = Math.max(0, h / 2 - 12);
+                    final int patch = 48, step = 3;
+                    int x0 = Math.max(0, w / 2 - patch / 2);
+                    int y0 = Math.max(0, h / 2 - patch / 2);
 
-                    int sumY = 0, sumU = 0, sumV = 0, n = 0;
-                    for (int y = 0; y < 24; y += 2) {
+                    int[] votes = colorVotes;
+                    java.util.Arrays.fill(votes, 0);
+                    int sumY = 0, n = 0;
+                    for (int y = 0; y < patch; y += step) {
                         int py = y0 + y;
+                        if (py >= h) break;
                         int uy = py >> 1;
-                        for (int x = 0; x < 24; x += 2) {
+                        for (int x = 0; x < patch; x += step) {
                             int px = x0 + x;
+                            if (px >= w) break;
                             int ux = px >> 1;
                             int yi = py * yRow + px * yPix;
                             int ui = uy * uRow + ux * uPix;
@@ -517,26 +543,28 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
                             if (yi >= 0 && yi < yBuf.limit()
                                     && ui >= 0 && ui < uBuf.limit()
                                     && vi >= 0 && vi < vBuf.limit()) {
-                                sumY += yBuf.get(yi) & 0xFF;
-                                sumU += uBuf.get(ui) & 0xFF;
-                                sumV += vBuf.get(vi) & 0xFF;
+                                int yy = yBuf.get(yi) & 0xFF;
+                                int uu = (uBuf.get(ui) & 0xFF) - 128;
+                                int vv = (vBuf.get(vi) & 0xFF) - 128;
+                                int r = clamp255(yy + ((359 * vv) >> 8));
+                                int g = clamp255(yy - ((88 * uu + 183 * vv) >> 8));
+                                int b = clamp255(yy + ((454 * uu) >> 8));
+                                votes[classifyTargetColor(r, g, b)]++;
+                                sumY += yy;
                                 n++;
                             }
                         }
                     }
                     if (n > 0) {
-                        int avgY = sumY / n;
-                        int avgU = (sumU / n) - 128;
-                        int avgV = (sumV / n) - 128;
-                        cameraLuma = avgY;
-
-                        int r = avgY + ((359 * avgV) >> 8);
-                        int g = avgY - ((88 * avgU + 183 * avgV) >> 8);
-                        int b = avgY + ((454 * avgU) >> 8);
-                        r = r < 0 ? 0 : (r > 255 ? 255 : r);
-                        g = g < 0 ? 0 : (g > 255 ? 255 : g);
-                        b = b < 0 ? 0 : (b > 255 ? 255 : b);
-                        detectedTargetColor = classifyTargetColor(r, g, b);
+                        cameraLuma = sumY / n;
+                        int best = LanRoomManager.COLOR_NONE, bestVotes = 0;
+                        for (int c = 1; c < votes.length; c++) {
+                            if (votes[c] > bestVotes) { best = c; bestVotes = votes[c]; }
+                        }
+                        if (best != LanRoomManager.COLOR_NONE && bestVotes * 100 >= n * 20) {
+                            detectedTargetColor = best;
+                            lockHoldUntilMs = System.nanoTime() / 1000000L + LOCK_HOLD_MS;
+                        }
                     }
                 }
             }
@@ -546,15 +574,27 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
         }
     }
 
-    private static int classifyTargetColor(int r, int g, int b) {
+    /**
+     * Classifies one pixel by hue (HSV). Needs some saturation (>= 35%) and brightness (>= ~27%),
+     * so white/gray/dark pixels never vote. Order does not matter because the hue ranges do not
+     * overlap (the old RGB rules classified pure yellow as RED).
+     */
+    static int classifyTargetColor(int r, int g, int b) {
         int max = Math.max(r, Math.max(g, b));
         int min = Math.min(r, Math.min(g, b));
-        if (max < 85 || (max - min) < 55) return LanRoomManager.COLOR_NONE;
+        int d = max - min;
+        if (max < 70 || d * 100 < max * 35) return LanRoomManager.COLOR_NONE;
 
-        if (r > g + 45 && r > b + 45) return LanRoomManager.COLOR_RED;
-        if (g > r + 35 && g > b + 35) return LanRoomManager.COLOR_GREEN;
-        if (r > 135 && g > 130 && b < Math.min(r, g) - 55) return LanRoomManager.COLOR_YELLOW;
-        if (b > r + 40 && g > r + 25) return LanRoomManager.COLOR_CYAN;
+        float hue;
+        if (max == r)      hue = 60f * (((g - b) / (float) d) % 6f);
+        else if (max == g) hue = 60f * (((b - r) / (float) d) + 2f);
+        else               hue = 60f * (((r - g) / (float) d) + 4f);
+        if (hue < 0f) hue += 360f;
+
+        if (hue < 18f || hue >= 335f) return LanRoomManager.COLOR_RED;
+        if (hue >= 38f && hue < 72f)  return LanRoomManager.COLOR_YELLOW;
+        if (hue >= 78f && hue < 165f) return LanRoomManager.COLOR_GREEN;
+        if (hue >= 165f && hue < 212f) return LanRoomManager.COLOR_CYAN;
         return LanRoomManager.COLOR_NONE;
     }
 
@@ -1310,7 +1350,7 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
         float aimY = cy + (rnd.nextFloat() * 2f - 1f) * 1.5f * density;
         addTracer(muzzleX, muzzleY, aimX, aimY);
 
-        int lockColor = detectedTargetColor;
+        int lockColor = lockedColor();
         ShotListener listener = shotListener;
         if (listener != null) {
             listener.onShotFired(aimX / Math.max(1f, sw), aimY / Math.max(1f, sh), ammo, lockColor);
@@ -1586,7 +1626,7 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
     private void drawHud(Canvas c) {
         float u = sh / 1080f;
 
-        int detColor = detectedTargetColor;
+        int detColor = lockedColor();
         boolean enemyLocked = detColor > 0 && ((enemyColorMask & (1 << detColor)) != 0);
         int ccol = enemyLocked ? 0xFFFF3B30 : 0xFF00E5FF;
 

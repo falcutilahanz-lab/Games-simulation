@@ -58,6 +58,14 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
     private EditText etHostIp;
     private Button btnStartMatch;
     private Button btnLeaveMatch;
+    private Button btnColorCyan, btnColorRed, btnColorGreen, btnColorYellow;
+    private TextView tvMyColor;
+    private boolean practiceMode = false;
+    /** Colors 1..4 -> bits 1..4 (RED, GREEN, CYAN, YELLOW). Practice mode treats every color as a target. */
+    private static final int ALL_COLORS_MASK = (1 << LanRoomManager.COLOR_RED)
+            | (1 << LanRoomManager.COLOR_GREEN)
+            | (1 << LanRoomManager.COLOR_CYAN)
+            | (1 << LanRoomManager.COLOR_YELLOW);
 
     private LanRoomManager roomManager;
     private boolean cameraAttached = false;
@@ -112,12 +120,23 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
         etHostIp = findViewById(R.id.etHostIp);
         btnStartMatch = findViewById(R.id.btnStartMatch);
         btnLeaveMatch = findViewById(R.id.btnLeaveMatch);
+        btnColorCyan = findViewById(R.id.btnColorCyan);
+        btnColorRed = findViewById(R.id.btnColorRed);
+        btnColorGreen = findViewById(R.id.btnColorGreen);
+        btnColorYellow = findViewById(R.id.btnColorYellow);
+        tvMyColor = findViewById(R.id.tvMyColor);
+        btnColorCyan.setOnClickListener(v -> roomManager.requestColor(LanRoomManager.COLOR_CYAN));
+        btnColorRed.setOnClickListener(v -> roomManager.requestColor(LanRoomManager.COLOR_RED));
+        btnColorGreen.setOnClickListener(v -> roomManager.requestColor(LanRoomManager.COLOR_GREEN));
+        btnColorYellow.setOnClickListener(v -> roomManager.requestColor(LanRoomManager.COLOR_YELLOW));
 
         roomManager = new LanRoomManager(this);
         loadSavedSettings();
         gameView.setShotListener((normAimX, normAimY, ammoRemaining, detectedColor) -> {
             if (roomManager != null && roomManager.isActive()) {
                 roomManager.sendShot(detectedColor);
+            } else if (practiceMode && detectedColor > 0) {
+                gameView.onRemoteHitConfirmed(0.5f, 0.5f, false); // solo test: show hit feedback
             }
         });
 
@@ -130,6 +149,7 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
         });
 
         findViewById(R.id.btnHostRoom).setOnClickListener(v -> {
+            practiceMode = false;
             showRoomGroup(true);
             roomManager.hostRoom(getNameInput());
         });
@@ -145,6 +165,7 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
         findViewById(R.id.btnJoinBack).setOnClickListener(v -> showMenuGroup());
 
         findViewById(R.id.btnConnect).setOnClickListener(v -> {
+            practiceMode = false;
             roomManager.joinRoom(
                     etRoomCode.getText().toString(),
                     getNameInput(),
@@ -154,7 +175,8 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
 
         findViewById(R.id.btnPractice).setOnClickListener(v -> {
             roomManager.close();
-            gameView.setEnemyColorMask(0);
+            practiceMode = true;
+            gameView.setEnemyColorMask(ALL_COLORS_MASK); // any badge color counts as a target
             gameView.setRoomHudText("PRACTICE");
             enterMatch();
         });
@@ -172,6 +194,7 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
         btnToggleHitMode.setOnClickListener(v -> {
             requireColorMatch = !requireColorMatch;
             roomManager.setRequireColorMatch(requireColorMatch);
+            tvLobbyStatus.setText("Hit mode is decided by the room HOST");
             btnToggleHitMode.setText(requireColorMatch ? "HIT: COLOR BADGE" : "HIT: FREE TEST");
             saveSettings();
         });
@@ -353,6 +376,7 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
     public void onLobbyUpdated(String roomCode, String localIp, boolean isHost, int localId,
                                List<LanRoomManager.PlayerInfo> players) {
         showRoomGroup(isHost);
+        updateColorPicker(localId, players);
         tvRoomCode.setText(localIp != null && !localIp.isEmpty() ? "CODE " + roomCode + "  (" + localIp + ")" : "CODE " + roomCode);
 
         StringBuilder sb = new StringBuilder();
@@ -368,6 +392,35 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
 
         gameView.setEnemyColorMask(roomManager.getEnemyColorMask());
         gameView.setRoomHudText("ROOM " + roomCode + " · " + players.size() + "P");
+    }
+
+    /** Highlights the player's own color and greys out colors that other players already took. */
+    private void updateColorPicker(int localId, List<LanRoomManager.PlayerInfo> players) {
+        int myColor = LanRoomManager.COLOR_NONE;
+        int takenMask = 0;
+        for (LanRoomManager.PlayerInfo p : players) {
+            if (p.id == localId) myColor = p.colorId;
+            else if (p.colorId > 0) takenMask |= (1 << p.colorId);
+        }
+        bindColorButton(btnColorCyan, LanRoomManager.COLOR_CYAN, "CYAN", myColor, takenMask);
+        bindColorButton(btnColorRed, LanRoomManager.COLOR_RED, "RED", myColor, takenMask);
+        bindColorButton(btnColorGreen, LanRoomManager.COLOR_GREEN, "GREEN", myColor, takenMask);
+        bindColorButton(btnColorYellow, LanRoomManager.COLOR_YELLOW, "YELLOW", myColor, takenMask);
+        if (myColor > 0) {
+            tvMyColor.setText("YOUR COLOR: " + LanRoomManager.colorName(myColor));
+            tvMyColor.setTextColor(LanRoomManager.colorHex(myColor));
+        } else {
+            tvMyColor.setText("Choose your team color");
+            tvMyColor.setTextColor(0xFFFFFFFF);
+        }
+    }
+
+    private void bindColorButton(Button b, int colorId, String label, int myColor, int takenMask) {
+        boolean mine = colorId == myColor;
+        boolean taken = (takenMask & (1 << colorId)) != 0;
+        b.setText(mine ? "\u2713 " + label : label);
+        b.setEnabled(!taken);
+        b.setAlpha(taken ? 0.3f : (mine ? 1f : 0.8f));
     }
 
     @Override
@@ -401,6 +454,7 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
 
     private void leaveMatchToLobby() {
         inMatch = false;
+        practiceMode = false;
         if (pauseDialog != null) {
             pauseDialog.dismiss();
             pauseDialog = null;
