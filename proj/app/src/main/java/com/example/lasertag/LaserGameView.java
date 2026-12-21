@@ -253,6 +253,7 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
     private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint vignettePaint = new Paint();
+    private final Paint damageTintPaint = new Paint();
 
     // threading
     private GameThread gameThread;
@@ -1347,7 +1348,7 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
     }
 
     private void updateEffects(float dt) {
-        damageFlash = Math.max(0f, damageFlash - dt * 1.8f);
+        damageFlash = Math.max(0f, damageFlash - dt * 2.2f);
         flashHitMarkT = Math.max(0f, flashHitMarkT - dt);
         shakeMag *= 0.88f;
         if (shakeMag < 0.2f) {
@@ -1496,7 +1497,14 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
         }
 
         if (damageFlash > 0.01f) {
-            vignettePaint.setAlpha((int) (255f * Math.min(1f, damageFlash)));
+            float hitStrength = Math.min(1f, damageFlash);
+            // Brief transparent red wash makes every received hit clearly visible.
+            damageTintPaint.setColor(0xFFFF2525);
+            damageTintPaint.setAlpha((int) (72f * hitStrength));
+            c.drawRect(0f, 0f, sw, sh, damageTintPaint);
+
+            // Stronger red edge vignette adds impact without hiding the camera view.
+            vignettePaint.setAlpha((int) (255f * hitStrength));
             c.drawRect(0f, 0f, sw, sh, vignettePaint);
         }
         if (gameOver && inputEnabled) drawGameOver(c);
