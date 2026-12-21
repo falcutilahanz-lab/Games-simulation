@@ -1777,6 +1777,11 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
                             barBottom, 5f * density, 5f * density, fill);
                 }
             }
+        } else {
+            text.setTextAlign(Paint.Align.CENTER);
+            text.setTextSize(22f * u);
+            text.setColor(0xCCFFFFFF);
+            c.drawText("NO TARGET", sw * 0.5f, cy + r1 + 32f * u, text);
         }
 
         text.setTextAlign(Paint.Align.RIGHT);
