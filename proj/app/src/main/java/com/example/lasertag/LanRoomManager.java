@@ -443,14 +443,21 @@ public final class LanRoomManager {
         PlayerInfo target = null;
         synchronized (hostPlayers) {
             for (PlayerInfo p : hostPlayers) {
-                if (p.id == shooterId) shooter = p;
-                if (p.id != shooterId && p.teamId != shooter.teamId && p.hp > 0 && target == null) {
+                if (p.id == shooterId) {
+                    shooter = p;
+                    break;
+                }
+            }
+            if (shooter == null || shooter.hp <= 0) return;
+            for (PlayerInfo p : hostPlayers) {
+                if (p.id != shooterId && p.teamId != shooter.teamId && p.hp > 0) {
                     if (!needColor || p.colorId == targetColorId) {
                         target = p;
+                        break;
                     }
                 }
             }
-            if (shooter == null || target == null || shooter.hp <= 0) return;
+            if (target == null) return;
 
             target.hp = Math.max(0, target.hp - dmg);
             boolean killed = target.hp == 0;
