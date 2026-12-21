@@ -47,6 +47,7 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
     private View roomGroup;
     private View settingsGroup;
     private Button btnToggleHitMode;
+    private Button btnSelectTeam;
     private Button btnSelectTeamColor;
     private Button btnToggleDamage;
     private Button btnToggleSfx;
@@ -69,6 +70,7 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
     private boolean requireColorMatch = true;
     private int shotDamage = 25;
     private int selectedTeamColor = LanRoomManager.COLOR_CYAN;
+    private int selectedTeamId = LanRoomManager.TEAM_A;
     private AlertDialog pauseDialog;
 
     private final ActivityResultLauncher<String[]> permissionLauncher =
@@ -103,6 +105,7 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
         roomGroup = findViewById(R.id.roomGroup);
         settingsGroup = findViewById(R.id.settingsGroup);
         btnToggleHitMode = findViewById(R.id.btnToggleHitMode);
+        btnSelectTeam = findViewById(R.id.btnSelectTeam);
         btnSelectTeamColor = findViewById(R.id.btnSelectTeamColor);
         btnToggleDamage = findViewById(R.id.btnToggleDamage);
         btnToggleSfx = findViewById(R.id.btnToggleSfx);
@@ -134,6 +137,9 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
 
         findViewById(R.id.btnHostRoom).setOnClickListener(v -> {
             showRoomGroup(true);
+            roomManager.setPreferredTeamId(selectedTeamId);
+            roomManager.setPreferredColorId(selectedTeamColor);
+        roomManager.setPreferredTeamId(selectedTeamId);
             roomManager.hostRoom(getNameInput());
         });
 
@@ -152,7 +158,8 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
                     etRoomCode.getText().toString(),
                     getNameInput(),
                     etHostIp.getText().toString(),
-                    selectedTeamColor
+                    selectedTeamColor,
+                    selectedTeamId
             );
         });
 
@@ -173,12 +180,15 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
 
         findViewById(R.id.btnSettingsBack).setOnClickListener(v -> showMenuGroup());
 
+        btnSelectTeam.setOnClickListener(v -> showTeamPicker());
         btnSelectTeamColor.setOnClickListener(v -> showTeamColorPicker());
 
         btnToggleHitMode.setOnClickListener(v -> {
             requireColorMatch = !requireColorMatch;
             roomManager.setRequireColorMatch(requireColorMatch);
-            btnToggleHitMode.setText(requireColorMatch ? "HIT: COLOR BADGE" : "HIT: FREE TEST");
+            btnSelectTeam.setText("TEAM: " + LanRoomManager.teamName(selectedTeamId));
+        btnSelectTeamColor.setText("MARKER COLOR: " + LanRoomManager.colorName(selectedTeamColor));
+        btnToggleHitMode.setText(requireColorMatch ? "HIT: COLOR BADGE" : "HIT: FREE TEST");
         btnSelectTeamColor.setText("TEAM COLOR: " + LanRoomManager.colorName(selectedTeamColor));
             saveSettings();
         });
@@ -226,6 +236,10 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
     private void loadSavedSettings() {
         android.content.SharedPreferences prefs = getSharedPreferences("game_settings", MODE_PRIVATE);
         requireColorMatch = prefs.getBoolean("require_color_match", true);
+        selectedTeamId = prefs.getInt("selected_team_id", LanRoomManager.TEAM_A);
+        if (selectedTeamId != LanRoomManager.TEAM_A && selectedTeamId != LanRoomManager.TEAM_B) {
+            selectedTeamId = LanRoomManager.TEAM_A;
+        }
         selectedTeamColor = prefs.getInt("selected_team_color", LanRoomManager.COLOR_CYAN);
         if (selectedTeamColor < LanRoomManager.COLOR_RED || selectedTeamColor > LanRoomManager.COLOR_PINK) {
             selectedTeamColor = LanRoomManager.COLOR_CYAN;
@@ -249,11 +263,28 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
     private void saveSettings() {
         getSharedPreferences("game_settings", MODE_PRIVATE).edit()
                 .putBoolean("require_color_match", requireColorMatch)
+                .putInt("selected_team_id", selectedTeamId)
                 .putInt("selected_team_color", selectedTeamColor)
                 .putInt("shot_damage", shotDamage)
                 .putBoolean("sfx_enabled", sfxEnabled)
                 .putBoolean("vibrate_enabled", vibrateEnabled)
                 .apply();
+    }
+
+    private void showTeamPicker() {
+        String[] teams = {"Team A", "Team B"};
+        int checked = selectedTeamId == LanRoomManager.TEAM_B ? 1 : 0;
+        new AlertDialog.Builder(this)
+                .setTitle("Choose Your Team")
+                .setSingleChoiceItems(teams, checked, (dialog, which) -> {
+                    selectedTeamId = which == 1 ? LanRoomManager.TEAM_B : LanRoomManager.TEAM_A;
+                    roomManager.setPreferredTeamId(selectedTeamId);
+                    btnSelectTeam.setText("TEAM: " + LanRoomManager.teamName(selectedTeamId));
+                    saveSettings();
+                    dialog.dismiss();
+                })
+                .setNegativeButton("CANCEL", null)
+                .show();
     }
 
     private void showTeamColorPicker() {
@@ -266,11 +297,11 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
         int checked = 0;
         for (int i = 0; i < ids.length; i++) if (ids[i] == selectedTeamColor) checked = i;
         new AlertDialog.Builder(this)
-                .setTitle("Choose Your Team Color")
+                .setTitle("Choose Your Marker Color")
                 .setSingleChoiceItems(names, checked, (dialog, which) -> {
                     selectedTeamColor = ids[which];
                     roomManager.setPreferredColorId(selectedTeamColor);
-                    btnSelectTeamColor.setText("TEAM COLOR: " + LanRoomManager.colorName(selectedTeamColor));
+                    btnSelectTeamColor.setText("MARKER COLOR: " + LanRoomManager.colorName(selectedTeamColor));
                     saveSettings();
                     dialog.dismiss();
                 })
@@ -394,7 +425,8 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
         for (LanRoomManager.PlayerInfo p : players) {
             if (sb.length() > 0) sb.append('\n');
             sb.append(p.name)
-              .append("  [").append(LanRoomManager.colorName(p.colorId)).append("]")
+              .append("  [").append(LanRoomManager.teamName(p.teamId)).append(" / ")
+              .append(LanRoomManager.colorName(p.colorId)).append("]")
               .append("  HP:").append(p.hp)
               .append("  PTS:").append(p.score);
             if (p.id == localId) sb.append("  (YOU)");
