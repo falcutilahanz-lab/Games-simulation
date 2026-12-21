@@ -7,6 +7,7 @@ import android.content.res.Resources;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Path;
@@ -187,6 +188,8 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
     private volatile ShotListener shotListener;
     private volatile int enemyColorMask = 0;
     private volatile int detectedTargetColor = LanRoomManager.COLOR_NONE;
+    private int candidateTargetColor = LanRoomManager.COLOR_NONE;
+    private int candidateColorFrames = 0;
     private volatile String roomHudText = "";
 
     private float damageFlash = 0f;
@@ -537,7 +540,19 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
                         r = r < 0 ? 0 : (r > 255 ? 255 : r);
                         g = g < 0 ? 0 : (g > 255 ? 255 : g);
                         b = b < 0 ? 0 : (b > 255 ? 255 : b);
-                        detectedTargetColor = classifyTargetColor(r, g, b);
+                        int candidate = classifyTargetColor(r, g, b);
+                        if (candidate == LanRoomManager.COLOR_NONE) {
+                            candidateTargetColor = LanRoomManager.COLOR_NONE;
+                            candidateColorFrames = 0;
+                            detectedTargetColor = LanRoomManager.COLOR_NONE;
+                        } else if (candidate == candidateTargetColor) {
+                            candidateColorFrames++;
+                            if (candidateColorFrames >= 2) detectedTargetColor = candidate;
+                        } else {
+                            candidateTargetColor = candidate;
+                            candidateColorFrames = 1;
+                            detectedTargetColor = LanRoomManager.COLOR_NONE;
+                        }
                     }
                 }
             }
@@ -548,15 +563,21 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
     }
 
     private static int classifyTargetColor(int r, int g, int b) {
-        int max = Math.max(r, Math.max(g, b));
-        int min = Math.min(r, Math.min(g, b));
-        if (max < 85 || (max - min) < 55) return LanRoomManager.COLOR_NONE;
+        float[] hsv = new float[3];
+        Color.RGBToHSV(r, g, b, hsv);
+        float hue = hsv[0];
+        float saturation = hsv[1];
+        float value = hsv[2];
+        if (saturation < 0.30f || value < 0.22f) return LanRoomManager.COLOR_NONE;
 
-        if (r > g + 45 && r > b + 45) return LanRoomManager.COLOR_RED;
-        if (g > r + 35 && g > b + 35) return LanRoomManager.COLOR_GREEN;
-        if (r > 135 && g > 130 && b < Math.min(r, g) - 55) return LanRoomManager.COLOR_YELLOW;
-        if (b > r + 40 && g > r + 25) return LanRoomManager.COLOR_CYAN;
-        return LanRoomManager.COLOR_NONE;
+        if (hue < 12f || hue >= 345f) return LanRoomManager.COLOR_RED;
+        if (hue < 38f) return LanRoomManager.COLOR_ORANGE;
+        if (hue < 68f) return LanRoomManager.COLOR_YELLOW;
+        if (hue < 165f) return LanRoomManager.COLOR_GREEN;
+        if (hue < 205f) return LanRoomManager.COLOR_CYAN;
+        if (hue < 255f) return LanRoomManager.COLOR_BLUE;
+        if (hue < 315f) return LanRoomManager.COLOR_PURPLE;
+        return LanRoomManager.COLOR_PINK;
     }
 
     public int getCameraLuma() {
