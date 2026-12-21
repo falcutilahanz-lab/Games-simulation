@@ -213,10 +213,50 @@ public final class LanRoomManager {
     public int getLocalPlayerId() { return localPlayerId; }
     public int getLocalColorId() { return localColorId; }
     public void setPreferredColorId(int colorId) {
-        if (colorId >= COLOR_RED && colorId <= COLOR_PINK) preferredColorId = colorId;
+        if (colorId < COLOR_RED || colorId > COLOR_PINK) return;
+        preferredColorId = colorId;
+        applyLocalSelection();
     }
     public void setPreferredTeamId(int teamId) {
-        if (teamId == TEAM_A || teamId == TEAM_B) preferredTeamId = teamId;
+        if (teamId != TEAM_A && teamId != TEAM_B) return;
+        preferredTeamId = teamId;
+        applyLocalSelection();
+    }
+
+    /**
+     * Applies selection changes to the active room, not just local preferences.
+     * The host remains authoritative for color uniqueness and roster updates.
+     */
+    private void applyLocalSelection() {
+        if (!active || localPlayerId < 1) return;
+        if (isHost) {
+            boolean changed = false;
+            synchronized (hostPlayers) {
+                for (PlayerInfo p : hostPlayers) {
+                    if (p.id != localPlayerId) continue;
+                    boolean colorTaken = false;
+                    for (PlayerInfo other : hostPlayers) {
+                        if (other.id != localPlayerId && other.colorId == preferredColorId) {
+                            colorTaken = true;
+                            break;
+                        }
+                    }
+                    if (!colorTaken) {
+                        p.teamId = preferredTeamId;
+                        p.colorId = preferredColorId;
+                        localTeamId = p.teamId;
+                        localColorId = p.colorId;
+                        changed = true;
+                    } else {
+                        postStatus("That color is already being used. Choose another color.");
+                    }
+                    break;
+                }
+            }
+            if (changed) broadcastRoster();
+        } else {
+            sendClientLine("UPDATE|" + preferredTeamId + "|" + preferredColorId);
+        }
     }
     public int getLocalTeamId() { return localTeamId; }
     public static String teamName(int teamId) { return teamId == TEAM_B ? "TEAM B" : "TEAM A"; }
@@ -375,6 +415,13 @@ public final class LanRoomManager {
                 if (line.startsWith("SHOT|")) {
                     int targetColor = parseIntSafe(line.substring(5), COLOR_NONE);
                     processShotOnHost(pid, targetColor);
+                } else if (line.startsWith("UPDATE|")) {
+                    String[] update = line.split("\\|");
+                    if (update.length >= 3) {
+                        int requestedTeam = parseIntSafe(update[1], TEAM_A);
+                        int requestedColor = parseIntSafe(update[2], COLOR_NONE);
+                        applyRemoteSelection(session, requestedTeam, requestedColor);
+                    }
                 } else if (line.equals("RESET")) {
                     resetMatch();
                 }
@@ -395,6 +442,37 @@ public final class LanRoomManager {
                 try { sock.close(); } catch (IOException ignored) {}
             }
         }
+    }
+
+    private void applyRemoteSelection(ClientSession session, int requestedTeam, int requestedColor) {
+        if (requestedTeam != TEAM_A && requestedTeam != TEAM_B) requestedTeam = TEAM_A;
+        if (requestedColor < COLOR_RED || requestedColor > COLOR_PINK) {
+            session.send("SELECT_ERR|INVALID_COLOR");
+            return;
+        }
+        boolean taken = false;
+        synchronized (hostPlayers) {
+            for (PlayerInfo p : hostPlayers) {
+                if (p.id != session.id && p.colorId == requestedColor) {
+                    taken = true;
+                    break;
+                }
+            }
+            if (!taken) {
+                for (PlayerInfo p : hostPlayers) {
+                    if (p.id == session.id) {
+                        p.teamId = requestedTeam;
+                        p.colorId = requestedColor;
+                        break;
+                    }
+                }
+            }
+        }
+        if (taken) {
+            session.send("SELECT_ERR|COLOR_TAKEN");
+            return;
+        }
+        broadcastRoster();
     }
 
     private void runHostBeacon() {
@@ -643,7 +721,10 @@ public final class LanRoomManager {
     }
 
     private void handleClientLine(String line) {
-        if (line.equals("FULL")) {
+        if (line.startsWith("SELECT_ERR|")) {
+            postStatus("Selection not applied: " + (line.endsWith("COLOR_TAKEN")
+                    ? "that color is already in use." : "invalid color."));
+        } else if (line.equals("FULL")) {
             postDisconnected("Room is full (max " + MAX_PLAYERS + " players).");
         } else if (line.equals("COLORS_FULL")) {
             postDisconnected("All team colors are already taken. Try another room.");
