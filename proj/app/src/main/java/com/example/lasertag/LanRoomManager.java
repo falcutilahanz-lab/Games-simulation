@@ -68,7 +68,8 @@ public final class LanRoomManager {
     public static final int TEAM_PURPLE = 5;
     public static final int TEAM_ORANGE = 6;
     public static final int TEAM_PINK = 7;
-    public static final int TEAM_WHITE = 8;
+    public static final int TEAM_BLACK = 8;
+    public static final int TEAM_WHITE = 9;
 
     private static final String CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ";
     private static final int[] COLOR_CYCLE = { COLOR_CYAN, COLOR_RED, COLOR_GREEN, COLOR_YELLOW };
@@ -201,6 +202,7 @@ public final class LanRoomManager {
             case TEAM_PURPLE: return "PURPLE";
             case TEAM_ORANGE: return "ORANGE";
             case TEAM_PINK: return "PINK";
+            case TEAM_BLACK: return "BLACK";
             case TEAM_WHITE: return "WHITE";
             default:           return "NONE";
         }
@@ -215,6 +217,7 @@ public final class LanRoomManager {
             case TEAM_PURPLE: return 0xFFB56BFF;
             case TEAM_ORANGE: return 0xFFFF8A00;
             case TEAM_PINK: return 0xFFFF69B4;
+            case TEAM_BLACK: return 0xFF20242A;
             case TEAM_WHITE: return 0xFFF5F5F5;
             default:           return 0xFFFFFFFF;
         }
@@ -229,8 +232,9 @@ public final class LanRoomManager {
             case TEAM_PURPLE: return "🟣";
             case TEAM_ORANGE: return "🟠";
             case TEAM_PINK: return "🩷";
+            case TEAM_BLACK: return "⚫";
             case TEAM_WHITE: return "⚪";
-            default: return "⚫";
+            default: return "⚪";
         }
     }
 
