@@ -929,6 +929,17 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
         lastLocalId = localId;
         lastPlayers = new ArrayList<>(players);
 
+        // The host roster is authoritative: reflect the actual assigned values locally.
+        for (LanRoomManager.PlayerInfo player : players) {
+            if (player.id == localId) {
+                selectedTeamId = player.teamId;
+                selectedTeamColor = player.colorId;
+                syncSettingsLabels();
+                saveSettings();
+                break;
+            }
+        }
+
         if (!inMatch && settingsGroup.getVisibility() != View.VISIBLE) {
             showRoomGroup(isHost);
         }
