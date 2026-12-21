@@ -147,7 +147,7 @@ public final class LanRoomManager {
     private volatile int bestOfRounds = 3;
     private volatile int winCondition = WIN_LAST_TEAM_STANDING;
     private volatile int currentRound = 1;
-    private final int[] teamRoundWins = new int[9];
+    private final int[] teamRoundWins = new int[10];
     private volatile boolean roundInProgress = false;
     private volatile boolean matchFinished = false;
     private int roundSecondsRemaining = ROUND_DURATION_SECONDS;
@@ -297,8 +297,8 @@ public final class LanRoomManager {
 
     /** Compact live team scoreboard for the in-game HUD. */
     public String getScoreboardText() {
-        int[] scores = new int[9];
-        boolean[] present = new boolean[9];
+        int[] scores = new int[10];
+        boolean[] present = new boolean[10];
         synchronized (cachedPlayers) {
             for (PlayerInfo p : cachedPlayers) {
                 if (isValidTeam(p.teamId)) {
@@ -456,7 +456,7 @@ public final class LanRoomManager {
     }
 
     private boolean hasAtLeastTwoTeams() {
-        boolean[] present = new boolean[9];
+        boolean[] present = new boolean[10];
         int count = 0;
         synchronized (hostPlayers) {
             for (PlayerInfo p : hostPlayers) {
@@ -471,7 +471,7 @@ public final class LanRoomManager {
 
     private void checkLastTeamStanding() {
         if (!isHost || !roundInProgress || winCondition != WIN_LAST_TEAM_STANDING) return;
-        boolean[] aliveTeams = new boolean[9];
+        boolean[] aliveTeams = new boolean[10];
         int aliveCount = 0;
         int lastTeam = 0;
         synchronized (hostPlayers) {
@@ -487,8 +487,8 @@ public final class LanRoomManager {
     }
 
     private int highestScoringTeam() {
-        int[] scores = new int[9];
-        boolean[] present = new boolean[9];
+        int[] scores = new int[10];
+        boolean[] present = new boolean[10];
         synchronized (hostPlayers) {
             for (PlayerInfo p : hostPlayers) {
                 if (isValidTeam(p.teamId)) {
@@ -666,7 +666,7 @@ public final class LanRoomManager {
     }
 
     private int pickNextTeam() {
-        int[] counts = new int[9];
+        int[] counts = new int[10];
         for (PlayerInfo p : hostPlayers) if (isValidTeam(p.teamId)) counts[p.teamId]++;
         int[] order = { COLOR_CYAN, COLOR_RED, COLOR_GREEN, COLOR_YELLOW,
                 TEAM_PURPLE, TEAM_ORANGE, TEAM_PINK, TEAM_WHITE };
