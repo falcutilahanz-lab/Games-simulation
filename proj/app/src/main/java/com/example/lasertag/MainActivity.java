@@ -432,6 +432,15 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
         }
         tvRoomPlayers.setText(sb.toString());
 
+        String[] namesByColor = new String[9];
+        int[] teamsByColor = new int[9];
+        for (LanRoomManager.PlayerInfo p : players) {
+            if (p.colorId > LanRoomManager.COLOR_NONE && p.colorId <= LanRoomManager.COLOR_PINK) {
+                namesByColor[p.colorId] = p.name;
+                teamsByColor[p.colorId] = p.teamId;
+            }
+        }
+        gameView.setTargetPlayers(namesByColor, teamsByColor);
         gameView.setEnemyColorMask(roomManager.getEnemyColorMask());
         gameView.setRoomHudText("ROOM " + roomCode + " · " + players.size() + "P");
     }
