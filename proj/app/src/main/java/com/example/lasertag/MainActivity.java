@@ -423,6 +423,7 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
         showRoomGroup(isHost);
         tvRoomCode.setText(localIp != null && !localIp.isEmpty() ? "CODE " + roomCode + "  (" + localIp + ")" : "CODE " + roomCode);
 
+        // Rebuilt from the host's authoritative roster after every confirmed hit.
         int teamAScore = 0, teamBScore = 0, teamAHits = 0, teamBHits = 0;
         StringBuilder scoreboard = new StringBuilder();
         for (LanRoomManager.PlayerInfo p : players) {
