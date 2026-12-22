@@ -277,10 +277,10 @@ public final class SoundManager {
             float t = n / (float) SAMPLE_RATE;
             float nz = noise(rnd);
             lp += (nz - lp) * 0.22f;
-            float transient = (nz - lp) * (float) Math.exp(-t * 105.0);
+            float transientClick = (nz - lp) * (float) Math.exp(-t * 105.0);
             float tone = (float) Math.sin(2.0 * Math.PI * 1150.0 * t)
                     * (float) Math.exp(-t * 75.0);
-            b[n] = transient * 0.32f + tone * 0.48f;
+            b[n] = transientClick * 0.32f + tone * 0.48f;
         }
         return toPcm(b);
     }
