@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Tactical matte-dark base palette -->
+    <color name="lt_bg_deep">#0B0F15</color>
+    <color name="lt_bg_overlay">#D60B0F15</color>
+    <color name="lt_surface">#141B24</color>
+    <color name="lt_surface_elevated">#1C2532</color>
+    <color name="lt_surface_input">#10161F</color>
+    <color name="lt_border">#2B384A</color>
+    <color name="lt_border_strong">#42546C</color>
+
+    <!-- Text hierarchy -->
+    <color name="lt_text_primary">#ECF2F8</color>
+    <color name="lt_text_secondary">#94A5BA</color>
+    <color name="lt_text_muted">#66768C</color>
+    <color name="lt_text_on_accent">#081016</color>
+
+    <!-- Team & tactical accents -->
+    <color name="lt_team_a">#1AD1E5</color>
+    <color name="lt_team_a_dim">#18333D</color>
+    <color name="lt_team_a_border">#2496A6</color>
+
+    <color name="lt_team_b">#FF4D57</color>
+    <color name="lt_team_b_dim">#3B1B20</color>
+    <color name="lt_team_b_border">#B83B44</color>
+
+    <!-- Action states -->
+    <color name="lt_action_start">#2CD97B</color>
+    <color name="lt_action_start_pressed">#22B565</color>
+    <color name="lt_action_danger">#E0434E</color>
+    <color name="lt_warning">#F5A623</color>
+    <color name="lt_hud_scrim">#BF0C1118</color>
+</resources>

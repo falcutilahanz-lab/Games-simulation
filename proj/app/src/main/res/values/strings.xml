@@ -1,26 +1,56 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Laser Tag AR</string>
-    <string name="perm_title">Camera access needed</string>
-    <string name="perm_body">Laser Tag AR draws the game on top of your live camera feed. Please allow camera access to play.</string>
-    <string name="perm_denied_body">Camera permission was denied. Tap Retry to ask again.</string>
-    <string name="perm_blocked_body">Camera permission is blocked. Open Settings, enable Camera for this app, then come back.</string>
-    <string name="btn_retry">Retry</string>
-    <string name="btn_settings">Open Settings</string>
-
-    <string name="lobby_title">LASER TAG AR</string>
-    <string name="lobby_subtitle">Local Wi-Fi / Hotspot Multiplayer (no internet needed)</string>
-    <string name="hint_name">Your name</string>
+    <string name="app_name">LaserTag VR</string>
+    <string name="lobby_title">LASERTAG VR</string>
+    <string name="lobby_subtitle">Local Wi-Fi / Hotspot Tactical Arena</string>
+    <string name="hint_name">Enter Callsign</string>
     <string name="hint_code">CODE</string>
     <string name="hint_ip">Host IP (optional)</string>
-    <string name="btn_host">HOST ROOM</string>
-    <string name="btn_join">JOIN ROOM</string>
-    <string name="btn_practice">PRACTICE</string>
-    <string name="btn_connect">CONNECT</string>
-    <string name="btn_back">BACK</string>
-    <string name="btn_start_match">START MATCH</string>
+
+    <string name="btn_play">PLAY</string>
+    <string name="btn_host">CREATE HOST</string>
+    <string name="btn_join">JOIN EXISTING ROOM</string>
+    <string name="btn_practice">Practice</string>
+    <string name="btn_mp_settings">Settings</string>
+    <string name="btn_setting_short">Setting</string>
+    <string name="btn_back">Back</string>
+    <string name="btn_connect">CONNECT TO ROOM</string>
+    <string name="btn_start_match">START GAME</string>
+    <string name="btn_game_mode">GAME MODE</string>
+    <string name="btn_view_mode">VIEW MODE</string>
+    <string name="btn_ready">READY</string>
+    <string name="btn_ready_done">READY ✓</string>
     <string name="btn_leave">LEAVE</string>
-    <string name="btn_lobby">LOBBY</string>
-    <string name="btn_mp_settings">SETTINGS</string>
-    <string name="settings_title">Multiplayer Settings</string>
+    <string name="btn_lobby">PAUSE</string>
+    <string name="btn_retry">RETRY</string>
+    <string name="btn_settings">APP SETTINGS</string>
+    <string name="btn_closed">Close</string>
+
+    <string name="team_a_title">A TEAM</string>
+    <string name="team_b_title">B TEAM</string>
+    <string name="label_name">Name:</string>
+    <string name="label_color">Color:</string>
+    <string name="label_waiting_player">OPEN SLOT</string>
+    <string name="label_waiting_host">WAITING FOR READY...</string>
+    <string name="label_set_game_mode">WIN CONDITION</string>
+    <string name="label_set_timer">SET TIMER (LAST STANDING)</string>
+    <string name="label_set_round">SET ROUND</string>
+    <string name="label_select_mode_hint">Select a game mode above to configure Timer or Round</string>
+    <string name="label_dmg">DAMAGE PER HIT (DMG)</string>
+    <string name="label_view_only">VIEW ONLY</string>
+
+    <string name="vs_title">PREPARE FOR THE BATTLE!</string>
+    <string name="vs_label">VS</string>
+
+    <string name="pause_title">MENU</string>
+    <string name="pause_retry">RETRY THE GAME</string>
+    <string name="pause_resume">RESUME</string>
+    <string name="pause_leave">LEAVE THE MATCH</string>
+
+    <string name="settings_title">SETTINGS</string>
+    <string name="multiplayer_title">MULTIPLAYER</string>
+    <string name="perm_title">Camera Required</string>
+    <string name="perm_body">Grant camera permission to use live AR laser targeting.</string>
+    <string name="perm_denied_body">Camera access is needed for live targeting. Tap Retry to allow it.</string>
+    <string name="perm_blocked_body">Camera access is blocked. Open App Settings to enable Camera permission.</string>
 </resources>
