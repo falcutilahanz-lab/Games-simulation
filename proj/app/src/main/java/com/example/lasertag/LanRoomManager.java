@@ -121,6 +121,7 @@ public final class LanRoomManager {
         void onMatchReset();
         void onRoundEnded(int winningTeamId, int winsA, int winsB);
         void onRespawned();
+        void onReturnToLobby();
         void onDisconnected(String reason);
     }
 
@@ -404,6 +405,31 @@ public final class LanRoomManager {
         }
     }
 
+    /** Host only, after a match ended: everyone goes back to the lobby to pick mode/time again. */
+    public void returnToLobby() {
+        if (!active || !isHost) return;
+        synchronized (hostPlayers) {
+            if (matchRunning) return;
+            matchFinished = false;
+            roundActive = false;
+            endsAt = 0L;
+            winsA = winsB = leftA = leftB = 0;
+            localScore = 0;
+            protectUntil.clear();
+            for (Integer id : new ArrayList<>(awayUntil.keySet())) removePlayerLocked(id); // drop players who never came back
+            awayUntil.clear();
+            for (PlayerInfo p : hostPlayers) {
+                p.hp = MAX_HP;
+                p.score = 0;
+                p.hits = 0;
+            }
+            broadcastToAll("LOBBY");
+            broadcastRules();
+            broadcastRoster();
+            postIfCurrent(listener::onReturnToLobby);
+        }
+    }
+
     /** Host only: restarts the whole match for everyone. */
     public void resetMatch() {
         if (active && isHost) startMatchAsHost();
@@ -481,6 +507,7 @@ public final class LanRoomManager {
             endMatch(winner);
             return;
         }
+        broadcastRoster();
         broadcastRules();
         broadcastToAll("ROUNDEND|" + winner + "|" + winsA + "|" + winsB);
         final int a = winsA, b = winsB, gen = generation;
@@ -495,6 +522,7 @@ public final class LanRoomManager {
     }
 
     private void endMatch(int winner) {
+        broadcastRoster();                     // final scores first, so every phone shows the same totals
         matchRunning = false;
         roundActive = false;
         matchFinished = true;
@@ -1017,6 +1045,11 @@ public final class LanRoomManager {
                 }
                 if (p.length >= 11) respawnSeconds = parseIntSafe(p[10], 0);
             }
+        } else if (line.equals("LOBBY")) {
+            matchFinished = false;
+            endsAt = 0L;
+            winsA = winsB = leftA = leftB = 0;
+            postIfCurrent(listener::onReturnToLobby);
         } else if (line.startsWith("RESPAWN|")) {
             if (parseIntSafe(line.substring(8), -1) == localPlayerId) postIfCurrent(listener::onRespawned);
         } else if (line.startsWith("TIME|")) {

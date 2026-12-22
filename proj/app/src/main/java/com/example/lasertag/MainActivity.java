@@ -15,10 +15,12 @@ import android.provider.Settings;
 import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.view.animation.AnimationUtils;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -129,6 +131,20 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
     private Button btnLeaveMatch;
     private View pausePanel;
     private View pauseCard;
+    private View resultPanel, resultIconFrame, resultIconCircle, resultButtons;
+    private ImageView ivResultIcon;
+    private TextView tvResultKicker, tvResultTitle, tvResultSub, tvResultStats, tvResultNext;
+    private Button btnResultAgain, btnResultLobby, btnResultLeave;
+    private int roundCountLeft = 0;
+    private final Runnable roundCountTask = new Runnable() {
+        @Override
+        public void run() {
+            if (resultPanel.getVisibility() != View.VISIBLE || roundCountLeft <= 0) return;
+            tvResultNext.setText("NEXT ROUND IN " + roundCountLeft);
+            roundCountLeft--;
+            uiHandler.postDelayed(this, 1000L);
+        }
+    };
     private Button btnPauseSfx;
     private Button btnPauseVib;
     private Button btnPauseRetry;
@@ -442,6 +458,31 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
         btnToggleVib.setOnClickListener(v -> toggleVibrate());
 
         // In-Game Pause Menu
+        resultPanel = findViewById(R.id.resultPanel);
+        resultIconFrame = findViewById(R.id.resultIconFrame);
+        resultIconCircle = findViewById(R.id.resultIconCircle);
+        resultButtons = findViewById(R.id.resultButtons);
+        ivResultIcon = findViewById(R.id.ivResultIcon);
+        tvResultKicker = findViewById(R.id.tvResultKicker);
+        tvResultTitle = findViewById(R.id.tvResultTitle);
+        tvResultSub = findViewById(R.id.tvResultSub);
+        tvResultStats = findViewById(R.id.tvResultStats);
+        tvResultNext = findViewById(R.id.tvResultNext);
+        btnResultAgain = findViewById(R.id.btnResultAgain);
+        btnResultLobby = findViewById(R.id.btnResultLobby);
+        btnResultLeave = findViewById(R.id.btnResultLeave);
+        btnResultAgain.setOnClickListener(v -> {
+            if (!lastIsHost) return;
+            resultPanel.setVisibility(View.GONE);
+            roomManager.resetMatch();                 // same settings, new match
+        });
+        btnResultLobby.setOnClickListener(v -> {
+            if (lastIsHost) roomManager.returnToLobby();   // pick mode / time again
+        });
+        btnResultLeave.setOnClickListener(v -> {
+            resultPanel.setVisibility(View.GONE);
+            leaveMatchToLobby();
+        });
         btnLeaveMatch.setOnClickListener(v -> showPauseMenu());
         btnPauseSfx.setOnClickListener(v -> toggleSfx());
         btnPauseVib.setOnClickListener(v -> toggleVibrate());
@@ -659,44 +700,150 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
     }
 
     /** Enforces globally unique marker colors across the ENTIRE room (prevents hit confusion). */
+    private int dp(int v) {
+        return Math.round(v * getResources().getDisplayMetrics().density);
+    }
+
+    private android.graphics.drawable.GradientDrawable shape(int fill, int stroke, int strokeDp, boolean oval, int radiusDp) {
+        android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
+        g.setShape(oval ? android.graphics.drawable.GradientDrawable.OVAL
+                : android.graphics.drawable.GradientDrawable.RECTANGLE);
+        g.setColor(fill);
+        if (!oval) g.setCornerRadius(dp(radiusDp));
+        if (strokeDp > 0) g.setStroke(dp(strokeDp), stroke);
+        return g;
+    }
+
     private void showGlobalColorPicker() {
-        Set<Integer> takenGlobal = new HashSet<>();
+        java.util.Map<Integer, String> takenBy = new java.util.HashMap<>();
         for (LanRoomManager.PlayerInfo p : lastPlayers) {
-            if (p.id != lastLocalId && p.colorId > LanRoomManager.COLOR_NONE) {
-                takenGlobal.add(p.colorId);
+            if (p.id != lastLocalId && p.colorId > LanRoomManager.COLOR_NONE) takenBy.put(p.colorId, p.name);
+        }
+
+        final android.app.Dialog dialog = new android.app.Dialog(this);
+        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setGravity(android.view.Gravity.CENTER_HORIZONTAL);
+        card.setPadding(dp(22), dp(16), dp(22), dp(16));
+        card.setBackground(shape(0xFF141B24, 0xFF42546C, 1, false, 10));
+
+        TextView title = new TextView(this);
+        title.setText("MARKER COLOR");
+        title.setTypeface(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD);
+        title.setLetterSpacing(0.16f);
+        title.setTextSize(16f);
+        title.setTextColor(0xFFECF2F8);
+        card.addView(title);
+
+        TextView hint = new TextView(this);
+        hint.setText("Enemies aim at this color to hit you. Each color is unique.");
+        hint.setTypeface(android.graphics.Typeface.MONOSPACE);
+        hint.setTextSize(11f);
+        hint.setTextColor(0xFF94A5BA);
+        hint.setGravity(android.view.Gravity.CENTER);
+        LinearLayout.LayoutParams hp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hp.topMargin = dp(4);
+        hp.bottomMargin = dp(12);
+        card.addView(hint, hp);
+
+        LinearLayout row = null;
+        for (int n = 0; n < ALL_COLOR_IDS.length; n++) {
+            if (n % 4 == 0) {
+                row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(android.view.Gravity.CENTER);
+                LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                rp.topMargin = n == 0 ? 0 : dp(10);
+                card.addView(row, rp);
             }
-        }
+            final int id = ALL_COLOR_IDS[n];
+            final boolean taken = takenBy.containsKey(id);
+            final boolean selected = id == selectedTeamColor;
+            int col = markerColorHex(id);
 
-        List<Integer> availableIds = new ArrayList<>();
-        List<String> labels = new ArrayList<>();
-        int checked = -1;
-        for (int id : ALL_COLOR_IDS) {
-            if (takenGlobal.contains(id)) continue;
-            if (id == selectedTeamColor) checked = availableIds.size();
-            availableIds.add(id);
-            labels.add(LanRoomManager.colorName(id));
-        }
+            LinearLayout cell = new LinearLayout(this);
+            cell.setOrientation(LinearLayout.VERTICAL);
+            cell.setGravity(android.view.Gravity.CENTER_HORIZONTAL);
+            cell.setPadding(dp(6), dp(6), dp(6), dp(6));
+            cell.setBackground(shape(selected ? 0xFF1C2532 : 0x00000000,
+                    selected ? col : 0x00000000, selected ? 2 : 0, false, 8));
 
-        if (availableIds.isEmpty()) {
-            new AlertDialog.Builder(this)
-                    .setTitle("No Colors Left")
-                    .setMessage("All 8 marker colors are currently in use in this room.")
-                    .setPositiveButton("OK", null)
-                    .show();
-            return;
-        }
+            FrameLayout swatchWrap = new FrameLayout(this);
+            View swatch = new View(this);
+            swatch.setBackground(shape(col, taken ? 0xFF2B384A : 0xFFECF2F8, taken ? 1 : 2, true, 0));
+            swatch.setAlpha(taken ? 0.25f : 1f);
+            swatchWrap.addView(swatch, new FrameLayout.LayoutParams(dp(46), dp(46)));
+            if (selected || taken) {
+                TextView mark = new TextView(this);
+                mark.setText(taken ? "X" : "\u2713");
+                mark.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+                mark.setTextSize(20f);
+                mark.setTextColor(taken ? 0xFF94A5BA : 0xFF081016);
+                mark.setGravity(android.view.Gravity.CENTER);
+                swatchWrap.addView(mark, new FrameLayout.LayoutParams(dp(46), dp(46)));
+            }
+            cell.addView(swatchWrap, new LinearLayout.LayoutParams(dp(46), dp(46)));
 
-        new AlertDialog.Builder(this)
-                .setTitle("Choose Unique Marker Color")
-                .setSingleChoiceItems(labels.toArray(new String[0]), checked, (dialog, which) -> {
-                    selectedTeamColor = availableIds.get(which);
-                    roomManager.setPreferredColorId(selectedTeamColor);
+            TextView label = new TextView(this);
+            label.setText(LanRoomManager.colorName(id));
+            label.setTypeface(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD);
+            label.setTextSize(10f);
+            label.setTextColor(taken ? 0xFF66768C : 0xFFECF2F8);
+            label.setGravity(android.view.Gravity.CENTER);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.topMargin = dp(4);
+            cell.addView(label, lp);
+
+            TextView sub = new TextView(this);
+            String who = taken ? takenBy.get(id) : (selected ? "YOURS" : " ");
+            sub.setText(who.length() > 8 ? who.substring(0, 8) : who);
+            sub.setTypeface(android.graphics.Typeface.MONOSPACE);
+            sub.setTextSize(9f);
+            sub.setTextColor(selected ? col : 0xFF66768C);
+            sub.setGravity(android.view.Gravity.CENTER);
+            cell.addView(sub);
+
+            if (!taken) {
+                cell.setOnClickListener(v -> {
+                    selectedTeamColor = id;
+                    roomManager.setPreferredColorId(id);
                     syncSettingsLabels();
                     saveSettings();
                     dialog.dismiss();
-                })
-                .setNegativeButton("CANCEL", null)
-                .show();
+                });
+            }
+            LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(dp(72), ViewGroup.LayoutParams.WRAP_CONTENT);
+            cp.leftMargin = dp(3);
+            cp.rightMargin = dp(3);
+            row.addView(cell, cp);
+        }
+
+        android.widget.Button close = new android.widget.Button(this);
+        close.setText("CLOSE");
+        close.setAllCaps(true);
+        close.setTypeface(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD);
+        close.setTextSize(12f);
+        close.setTextColor(0xFFECF2F8);
+        close.setBackground(shape(0xFF1C2532, 0xFF42546C, 1, false, 6));
+        close.setOnClickListener(v -> dialog.dismiss());
+        LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(dp(200), dp(38));
+        bp.topMargin = dp(14);
+        card.addView(close, bp);
+
+        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.addView(card);
+        dialog.setContentView(scroll);
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0x00000000));
+            dialog.getWindow().setDimAmount(0.65f);
+        }
+        dialog.show();
     }
 
     private void showPauseMenu() {
@@ -820,6 +967,8 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
 
     private void startVsIntroAndEnterMatch() {
         uiHandler.removeCallbacks(vsTickTask);
+        uiHandler.removeCallbacks(roundCountTask);
+        resultPanel.setVisibility(View.GONE);
         hidePauseMenu();
         gameView.setInputEnabled(false);
         lobbyPanel.setVisibility(View.GONE);
@@ -963,13 +1112,17 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
         return "ELIMINATION";
     }
 
-    private void updateScoreboard() {
-        int a = roomManager.getDepartedScore(LanRoomManager.TEAM_A);
-        int b = roomManager.getDepartedScore(LanRoomManager.TEAM_B);
+    private int teamTotal(int teamId) {
+        int t = roomManager.getDepartedScore(teamId);
         for (LanRoomManager.PlayerInfo p : lastPlayers) {
-            if (p.teamId == LanRoomManager.TEAM_B) b += p.score;
-            else a += p.score;
+            if (p.teamId == teamId) t += p.score;
         }
+        return t;
+    }
+
+    private void updateScoreboard() {
+        int a = teamTotal(LanRoomManager.TEAM_A);
+        int b = teamTotal(LanRoomManager.TEAM_B);
         gameView.setTeamScoreboard(teamAName, a, teamBName, b);
         gameView.setRespawnSeconds(roomManager.getRespawnSeconds());
         int n = lastPlayers.size();
@@ -1078,12 +1231,8 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
 
     @Override
     public void onMatchEnded(int winningTeamId) {
-        String winner = winningTeamId == 0 ? null : teamDisplayName(winningTeamId);
-        new AlertDialog.Builder(this)
-                .setTitle("MATCH COMPLETE")
-                .setMessage((winner == null ? "DRAW!" : winner + " WINS!") + "\n\nFinal scores are shown on the scoreboard.")
-                .setPositiveButton("OK", null)
-                .show();
+        showResult(true, winningTeamId, roomManager.getWins(LanRoomManager.TEAM_A),
+                roomManager.getWins(LanRoomManager.TEAM_B));
     }
 
     @Override
@@ -1093,12 +1242,93 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
 
     @Override
     public void onRoundEnded(int winningTeamId, int winsA, int winsB) {
-        String result = winningTeamId == 0 ? "ROUND DRAW" : teamDisplayName(winningTeamId) + " TAKES THE ROUND";
-        android.widget.Toast.makeText(this, result + "  (" + winsA + "-" + winsB + ")",
-                android.widget.Toast.LENGTH_LONG).show();
+        showResult(false, winningTeamId, winsA, winsB);
+    }
+
+    @Override
+    public void onReturnToLobby() {
+        uiHandler.removeCallbacks(roundCountTask);
+        uiHandler.removeCallbacks(hudTick);
+        uiHandler.removeCallbacks(vsTickTask);
+        resultPanel.setVisibility(View.GONE);
+        pausePanel.setVisibility(View.GONE);
+        vsIntroPanel.setVisibility(View.GONE);
+        inMatch = false;
+        isMatchPaused = false;
+        gameView.setInputEnabled(false);
+        gameView.setRoomHudText("");
+        gameView.setVisibility(View.GONE);
+        btnLeaveMatchContainer.setVisibility(View.GONE);
+        btnLeaveMatch.setVisibility(View.GONE);
+        lobbyPanel.setVisibility(View.VISIBLE);
+        showRoomGroup(lastIsHost);                 // host can change mode / time, then START again
+    }
+
+    /** Round banner (between rounds) or final result (match over), centered on screen. */
+    private void showResult(boolean isFinal, int winner, int winsA, int winsB) {
+        uiHandler.removeCallbacks(roundCountTask);
+        pausePanel.setVisibility(View.GONE);
+        isMatchPaused = false;
+        gameView.setInputEnabled(false);
+
+        boolean a = winner == LanRoomManager.TEAM_A, b = winner == LanRoomManager.TEAM_B;
+        int color = b ? 0xFFFF4D57 : a ? 0xFF1AD1E5 : 0xFF94A5BA;
+        ivResultIcon.setImageResource(b ? R.drawable.ic_team_b : a ? R.drawable.ic_team_a : R.drawable.ic_target);
+        resultIconFrame.setBackgroundResource(b ? R.drawable.bg_panel_team_b : a ? R.drawable.bg_panel_team_a : R.drawable.bg_panel_dark);
+        resultIconCircle.setBackgroundResource(b ? R.drawable.bg_vs_circle_b : a ? R.drawable.bg_vs_circle_a : R.drawable.bg_input_box);
+        tvResultTitle.setTextColor(color);
+        tvResultTitle.setText(winner == 0 ? "DRAW" : teamDisplayName(winner) + " WINS");
+
+        boolean bestOf = roomManager.getBestOf() > 0;
+        String score = bestOf
+                ? teamAName + "  " + winsA + " - " + winsB + "  " + teamBName
+                : teamAName + "  " + teamTotal(LanRoomManager.TEAM_A) + " - "
+                        + teamTotal(LanRoomManager.TEAM_B) + "  " + teamBName;
+        if (isFinal) {
+            tvResultKicker.setText("MATCH COMPLETE");
+            tvResultSub.setText((bestOf ? "FINAL · " : "TEAM SCORE · ") + score);
+            tvResultStats.setText(buildStats());
+            tvResultStats.setVisibility(View.VISIBLE);
+            resultButtons.setVisibility(View.VISIBLE);
+            btnResultAgain.setVisibility(lastIsHost ? View.VISIBLE : View.GONE);
+            btnResultLobby.setVisibility(lastIsHost ? View.VISIBLE : View.GONE);
+            tvResultNext.setText(lastIsHost ? "" : "WAITING FOR THE HOST...");
+            tvResultNext.setVisibility(lastIsHost ? View.GONE : View.VISIBLE);
+        } else {
+            tvResultKicker.setText("ROUND " + (winsA + winsB) + " COMPLETE");
+            tvResultSub.setText(score);
+            tvResultStats.setVisibility(View.GONE);
+            resultButtons.setVisibility(View.GONE);
+            tvResultNext.setVisibility(View.VISIBLE);
+            roundCountLeft = 4;
+            uiHandler.post(roundCountTask);
+        }
+        resultPanel.setVisibility(View.VISIBLE);
+        resultPanel.bringToFront();
+        findViewById(R.id.resultCard).startAnimation(AnimationUtils.loadAnimation(this, R.anim.panel_fade_in));
+    }
+
+    private CharSequence buildStats() {
+        List<LanRoomManager.PlayerInfo> sorted = new ArrayList<>(lastPlayers);
+        java.util.Collections.sort(sorted, (x, y) -> y.score - x.score);
+        android.text.SpannableStringBuilder sb = new android.text.SpannableStringBuilder();
+        for (int i = 0; i < Math.min(4, sorted.size()); i++) {
+            LanRoomManager.PlayerInfo p = sorted.get(i);
+            String name = p.name.length() > 10 ? p.name.substring(0, 10) : p.name;
+            String line = String.format(java.util.Locale.US, "%d. %-10s %4d PTS %3d HITS", i + 1, name, p.score, p.hits);
+            int start = sb.length();
+            sb.append(line);
+            sb.setSpan(new android.text.style.ForegroundColorSpan(
+                    p.teamId == LanRoomManager.TEAM_B ? 0xFFFF4D57 : 0xFF1AD1E5),
+                    start, start + 3 + Math.min(10, Math.max(name.length(), 10)), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            if (i < Math.min(4, sorted.size()) - 1) sb.append('\n');
+        }
+        return sb;
     }
 
     private void leaveMatchToLobby() {
+        uiHandler.removeCallbacks(roundCountTask);
+        resultPanel.setVisibility(View.GONE);
         uiHandler.removeCallbacks(vsTickTask);
         uiHandler.removeCallbacks(hudTick);
         inMatch = false;
@@ -1126,8 +1356,8 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
     @SuppressWarnings("deprecation")
     @Override
     public void onBackPressed() {
-        if (vsIntroPanel.getVisibility() == View.VISIBLE) {
-            return; // let 3-2-1-GO finish cleanly
+        if (vsIntroPanel.getVisibility() == View.VISIBLE || resultPanel.getVisibility() == View.VISIBLE) {
+            return; // let 3-2-1-GO / the result screen finish cleanly
         } else if (inMatch) {
             if (isMatchPaused) hidePauseMenu();
             else showPauseMenu();
