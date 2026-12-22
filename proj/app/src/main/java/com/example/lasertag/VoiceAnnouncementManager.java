@@ -55,7 +55,7 @@ public final class VoiceAnnouncementManager {
             next.setOnCompletionListener(mp -> stop());
 
             // MediaPlayer.create() returns a prepared player.
-            next.seekTo(startMs, MediaPlayer.SEEK_CLOSEST);
+            next.seekTo(startMs);
             next.start();
 
             stopTask = this::stop;
