@@ -133,6 +133,11 @@ public final class MusicManager {
 
     public void resume() {
         if (released) return;
+        if (requestedRes != 0 && currentRes != 0 && currentRes != requestedRes) {
+            paused = false;
+            play(requestedRes);
+            return;
+        }
         paused = false;
         if (player == null && requestedRes != 0) {
             startTrack(requestedRes, 0f, true);
