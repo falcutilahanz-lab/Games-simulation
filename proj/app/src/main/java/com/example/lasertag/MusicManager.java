@@ -16,7 +16,8 @@ public final class MusicManager {
     private Runnable fadeTask;
     private int currentRes;
     private int requestedRes;
-    private float volume = 0.55f;
+    private float backgroundVolume = 0.55f;
+    private float battleVolume = 0.55f;
     private boolean paused;
     private boolean released;
 
@@ -55,7 +56,7 @@ public final class MusicManager {
             @Override public void run() {
                 if (released || player != old) return;
                 float progress = Math.min(1f, (android.os.SystemClock.uptimeMillis() - startedAt) / 350f);
-                float gain = volume * (1f - progress);
+                float gain = volumeFor(oldRes) * (1f - progress);
                 try { old.setVolume(gain, gain); } catch (IllegalStateException ignored) {}
                 if (progress < 1f) {
                     handler.postDelayed(this, 25L);
@@ -105,7 +106,7 @@ public final class MusicManager {
             @Override public void run() {
                 if (released || player != target || paused) return;
                 float progress = Math.min(1f, (android.os.SystemClock.uptimeMillis() - startedAt) / 350f);
-                float gain = volume * progress;
+                float gain = volumeFor(currentRes) * progress;
                 try { target.setVolume(gain, gain); } catch (IllegalStateException ignored) {}
                 if (progress < 1f) handler.postDelayed(this, 25L);
                 else fadeTask = null;
@@ -114,14 +115,38 @@ public final class MusicManager {
         handler.post(fadeTask);
     }
 
-    public void setVolume(float value) {
-        volume = Math.max(0f, Math.min(1f, value));
+    private float volumeFor(int resourceId) {
+        return resourceId == battleRes ? battleVolume : backgroundVolume;
+    }
+
+    private void applyCurrentVolume() {
         if (player != null && fadeTask == null && !paused) {
-            try { player.setVolume(volume, volume); } catch (IllegalStateException ignored) {}
+            float value = volumeFor(currentRes);
+            try { player.setVolume(value, value); } catch (IllegalStateException ignored) {}
         }
     }
 
-    public float getVolume() { return volume; }
+    public void setBackgroundVolume(float value) {
+        backgroundVolume = Math.max(0f, Math.min(1f, value));
+        if (currentRes == backgroundRes) applyCurrentVolume();
+    }
+
+    public float getBackgroundVolume() { return backgroundVolume; }
+
+    public void setBattleVolume(float value) {
+        battleVolume = Math.max(0f, Math.min(1f, value));
+        if (currentRes == battleRes) applyCurrentVolume();
+    }
+
+    public float getBattleVolume() { return battleVolume; }
+
+    /** Compatibility helper: set both music categories to the same level. */
+    public void setVolume(float value) {
+        setBackgroundVolume(value);
+        setBattleVolume(value);
+    }
+
+    public float getVolume() { return volumeFor(currentRes); }
 
     public void pause() {
         paused = true;
