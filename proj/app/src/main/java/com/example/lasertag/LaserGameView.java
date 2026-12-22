@@ -428,6 +428,10 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
         sfxEnabled = enabled;
     }
 
+    public void setSfxVolume(float volume) {
+        if (sound != null) sound.setVolume(volume);
+    }
+
     public void setVibrateEnabled(boolean enabled) {
         vibrateEnabled = enabled;
     }
