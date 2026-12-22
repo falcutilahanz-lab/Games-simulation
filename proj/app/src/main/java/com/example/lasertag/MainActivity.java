@@ -158,6 +158,7 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
 
     // State
     private LanRoomManager roomManager;
+    private VoiceAnnouncementManager voiceAnnouncements;
     private boolean cameraAttached = false;
     private boolean askedOnce = false;
     private boolean inMatch = false;
@@ -220,6 +221,7 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
 
         bindViews();
         roomManager = new LanRoomManager(this);
+        voiceAnnouncements = new VoiceAnnouncementManager(this, "voice_announcement");
         loadSavedSettings();
 
         gameView.setShotListener((normAimX, normAimY, ammoRemaining, detectedColor) -> {
@@ -1411,6 +1413,7 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
 
     @Override
     protected void onPause() {
+        if (voiceAnnouncements != null) voiceAnnouncements.stop();
         gameView.onHostPause();
         super.onPause();
     }
@@ -1422,6 +1425,10 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
         if (roomManager != null) {
             roomManager.release();
             roomManager = null;
+        }
+        if (voiceAnnouncements != null) {
+            voiceAnnouncements.release();
+            voiceAnnouncements = null;
         }
         gameView.onHostDestroy();
         super.onDestroy();
