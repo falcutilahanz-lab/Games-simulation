@@ -1275,6 +1275,7 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
 
     /** Round banner (between rounds) or final result (match over), centered on screen. */
     private void showResult(boolean isFinal, int winner, int winsA, int winsB) {
+        if (isFinal && musicManager != null) musicManager.playBackground();
         uiHandler.removeCallbacks(roundCountTask);
         pausePanel.setVisibility(View.GONE);
         isMatchPaused = false;
