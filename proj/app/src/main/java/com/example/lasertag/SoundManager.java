@@ -50,6 +50,7 @@ public final class SoundManager {
     private final ExecutorService synthExecutor = Executors.newSingleThreadExecutor();
     private final Random pitchRandom = new Random();
     private volatile boolean released = false;
+    private volatile float masterVolume = 1.0f;
 
     public SoundManager(Context context) {
         appContext = context.getApplicationContext();
@@ -116,9 +117,17 @@ public final class SoundManager {
         if (ready.get(effect) == 0) return;
         float rate = 1f;
         if (effect == LASER || effect == HIT) rate = 0.94f + pitchRandom.nextFloat() * 0.12f;
-        float v = VOLUME[effect];
+        float v = VOLUME[effect] * masterVolume;
+        if (v <= 0f) return;
         pool.play(soundIds[effect], v, v, 1, 0, rate);
     }
+
+    /** Sets the master SFX level from 0.0 (silent) to 1.0 (full). */
+    public void setVolume(float value) {
+        masterVolume = Math.max(0f, Math.min(1f, value));
+    }
+
+    public float getVolume() { return masterVolume; }
 
     public void pause() {
         if (!released) pool.autoPause();
