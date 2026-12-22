@@ -389,6 +389,16 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
 
         // Start Game (Host) & Ready Toggle (Joiner)
         btnStartMatch.setOnClickListener(v -> {
+            if (gameModeType == MODE_UNSET) {
+                tvLobbyStatus.setText("Select a game mode first.");
+                return;
+            }
+            String waiting = roomManager.notReadyNames();
+            if (!waiting.isEmpty()) {
+                tvLobbyStatus.setText("Waiting for READY: " + waiting);
+                return;
+            }
+            roomManager.setTeamNames(teamAName, teamBName);
             int seconds = gameModeType == MODE_LAST_STANDING
                     ? Integer.parseInt(TIMER_PRESETS[timerPresetIndex].split(" ")[0]) * 60 : 0;
             int bestOf = gameModeType == MODE_ROUND ? new int[]{1, 3, 5, 7}[roundPresetIndex] : 0;
@@ -397,6 +407,7 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
         });
         btnReadyToggle.setOnClickListener(v -> {
             localJoinerReady = !localJoinerReady;
+            roomManager.setReady(localJoinerReady);
             syncRoleControls(lastIsHost);
             renderTeamPanels(lastPlayers, lastLocalId);
         });
@@ -606,6 +617,7 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
                     if (!next.isEmpty()) {
                         if (teamId == LanRoomManager.TEAM_B) teamBName = next;
                         else teamAName = next;
+                        if (roomManager.isActive()) roomManager.setTeamNames(teamAName, teamBName);
                         syncTeamNames();
                         syncSettingsLabels();
                         saveSettings();
@@ -814,7 +826,7 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
         btnLeaveMatchContainer.setVisibility(View.VISIBLE);
         btnLeaveMatch.setVisibility(View.VISIBLE);
         gameView.setVisibility(View.VISIBLE);
-        tvMatchScoreboard.setVisibility(roomManager.isActive() ? View.VISIBLE : View.GONE);
+        tvMatchScoreboard.setVisibility(View.GONE); // HUD panel draws the team score now
         gameView.requestMatchReset();
         gameView.setInputEnabled(true);
         uiHandler.removeCallbacks(hudTick);
@@ -859,9 +871,10 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
             int colorHex = markerColorHex(p.colorId);
             boolean isMe = p.id == localId;
             tvName.setText(isMe ? p.name + " (YOU)" : p.name);
-            tvHp.setText(isMe && !lastIsHost
-                    ? (localJoinerReady ? "READY" : "NOT READY")
-                    : p.hp + " HP");
+            boolean lobbyReadyView = !inMatch && p.id != 1;
+            tvHp.setText(lobbyReadyView
+                    ? (p.ready ? "READY" : "NOT READY")
+                    : (!inMatch ? "HOST" : p.hp + " HP"));
             tvColorName.setText(LanRoomManager.colorName(p.colorId));
             ivAvatar.setColorFilter(colorHex);
 
@@ -925,8 +938,9 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
             return String.format(java.util.Locale.US, "%d:%02d · ALIVE", left / 60, left % 60);
         }
         if (roomManager.getBestOf() > 0) {
-            return "BO" + roomManager.getBestOf() + " · " + roomManager.getWins(LanRoomManager.TEAM_A)
-                    + "-" + roomManager.getWins(LanRoomManager.TEAM_B);
+            int round = roomManager.getWins(LanRoomManager.TEAM_A)
+                    + roomManager.getWins(LanRoomManager.TEAM_B) + 1;
+            return "ROUND " + round + " · BO" + roomManager.getBestOf();
         }
         return "ELIMINATION";
     }
@@ -938,8 +952,7 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
             if (p.teamId == LanRoomManager.TEAM_B) b += p.score;
             else a += p.score;
         }
-        tvMatchScoreboard.setText(teamAName + "  " + a + " / " + b + "  " + teamBName
-                + "\n" + formatHudModeText());
+        gameView.setTeamScoreboard(teamAName, a, teamBName, b);
         gameView.setRoomHudText(formatHudModeText());
     }
 
@@ -972,7 +985,13 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
         renderTeamPanels(players, localId);
 
         StringBuilder sb = new StringBuilder();
+        if (!isHost) {
+            teamAName = roomManager.getTeamName(LanRoomManager.TEAM_A);
+            teamBName = roomManager.getTeamName(LanRoomManager.TEAM_B);
+            syncTeamNames();
+        }
         for (LanRoomManager.PlayerInfo p : players) {
+            if (p.id == localId && !isHost) localJoinerReady = p.ready;
             if (p.id == localId) {
                 gameView.setRemoteScore(p.score);
                 selectedTeamId = p.teamId;
@@ -1001,7 +1020,7 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
         }
         gameView.setTargetPlayers(namesByColor, teamsByColor, hpByColor);
         gameView.setEnemyColorMask(roomManager.getEnemyColorMask());
-        if (inMatch && roomManager.isActive()) tvMatchScoreboard.setVisibility(View.VISIBLE);
+        
     }
 
     @Override

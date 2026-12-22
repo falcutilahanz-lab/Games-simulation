@@ -92,6 +92,7 @@ public final class LanRoomManager {
         public int hp;
         public int score;
         public int hits;
+        public boolean ready;
 
         public PlayerInfo(int id, String name, int colorId, int teamId, int hp, int score) {
             this(id, name, colorId, teamId, hp, score, 0);
@@ -155,6 +156,7 @@ public final class LanRoomManager {
     private volatile boolean matchRunning = false, roundActive = false, teamMatch = false;
     private volatile long liveAt = 0L, endsAt = 0L;
     private int pingTick = 0;
+    private volatile String teamAName = "A TEAM", teamBName = "B TEAM";
 
     // Client state
     private ExecutorService clientSender;
@@ -275,6 +277,42 @@ public final class LanRoomManager {
         ruleSeconds = Math.max(0, seconds);
         ruleBestOf = Math.max(0, bestOf);
     }
+    public String getTeamName(int teamId) { return teamId == TEAM_B ? teamBName : teamAName; }
+
+    /** Host only: team names are shared so every phone shows the same ones. */
+    public void setTeamNames(String a, String b) {
+        teamAName = sanitizeTeam(a, "A TEAM");
+        teamBName = sanitizeTeam(b, "B TEAM");
+        if (active && isHost) {
+            broadcastRules();
+            postLobby();
+        }
+    }
+
+    /** Client: mark this player ready / not ready for the host's lobby. */
+    public void setReady(boolean ready) {
+        if (active && !isHost) sendClientLine("READY|" + (ready ? 1 : 0));
+    }
+
+    /** Names of connected non-host players that are not ready yet. */
+    public String notReadyNames() {
+        StringBuilder sb = new StringBuilder();
+        synchronized (hostPlayers) {
+            for (PlayerInfo p : hostPlayers) {
+                if (p.id == localPlayerId || p.ready) continue;
+                if (sb.length() > 0) sb.append(", ");
+                sb.append(p.name);
+            }
+        }
+        return sb.toString();
+    }
+
+    private static String sanitizeTeam(String s, String fallback) {
+        if (s == null) return fallback;
+        String c = s.replace('|', ' ').trim();
+        return c.isEmpty() ? fallback : (c.length() > 16 ? c.substring(0, 16) : c);
+    }
+
     public int getBestOf() { return ruleBestOf; }
     public int getWins(int teamId) { return teamId == TEAM_B ? winsB : winsA; }
     /** Points scored by players who have since left, so team totals do not drop. */
@@ -307,6 +345,8 @@ public final class LanRoomManager {
         localIp = findLocalIpv4();
         ruleSeconds = 0;
         ruleBestOf = 0;
+        teamAName = "A TEAM";
+        teamBName = "B TEAM";
 
         String name = sanitize(rawName, "HOST");
         synchronized (hostPlayers) {
@@ -368,7 +408,7 @@ public final class LanRoomManager {
 
     private void broadcastRules() {
         broadcastToAll("RULES|" + ruleSeconds + "|" + ruleBestOf + "|" + winsA + "|" + winsB
-                + "|" + leftA + "|" + leftB + "|" + (requireColorMatch ? 1 : 0));
+                + "|" + leftA + "|" + leftB + "|" + (requireColorMatch ? 1 : 0) + "|" + teamAName + "|" + teamBName);
     }
 
     private int count(int teamId, boolean aliveOnly) {
@@ -472,6 +512,7 @@ public final class LanRoomManager {
             PlayerInfo old = hostPlayers.get(index);
             hostPlayers.set(index, new PlayerInfo(old.id, old.name, colorId, teamId,
                     old.hp, old.score, old.hits));
+            hostPlayers.get(index).ready = old.ready;
             if (playerId == localPlayerId) {
                 localColorId = colorId;
                 localTeamId = teamId;
@@ -561,6 +602,7 @@ public final class LanRoomManager {
             session = new ClientSession(pid, sock, out);
             sessions.add(session);
             session.send("WELCOME|" + pid + "|" + roomCode + "|" + colorId + "|" + teamId);
+            broadcastRules();
             broadcastRoster();
 
             String line;
@@ -568,6 +610,13 @@ public final class LanRoomManager {
                 if (line.startsWith("SHOT|")) {
                     int targetColor = parseIntSafe(line.substring(5), COLOR_NONE);
                     if (gen == generation) processShotOnHost(pid, targetColor);
+                } else if (line.startsWith("READY|")) {
+                    synchronized (hostPlayers) {
+                        for (PlayerInfo p : hostPlayers) {
+                            if (p.id == pid) p.ready = line.endsWith("|1");
+                        }
+                    }
+                    if (gen == generation) broadcastRoster();
                 } else if (line.startsWith("PROFILE|")) {
                     String[] p = line.split("\\|");
                     if (p.length >= 3 && gen == generation) {
@@ -713,7 +762,7 @@ public final class LanRoomManager {
                   .append(p.teamId).append(',')
                   .append(p.hp).append(',')
                   .append(p.score).append(',')
-                  .append(p.hits);
+                  .append(p.hits).append(',').append(p.ready ? 1 : 0);
             }
         }
         broadcastToAll(sb.toString());
@@ -731,6 +780,7 @@ public final class LanRoomManager {
             synchronized (hostPlayers) {
                 for (PlayerInfo p : hostPlayers) {
                     cachedPlayers.add(new PlayerInfo(p.id, p.name, p.colorId, p.teamId, p.hp, p.score, p.hits));
+                    cachedPlayers.get(cachedPlayers.size() - 1).ready = p.ready;
                 }
             }
         }
@@ -854,6 +904,11 @@ public final class LanRoomManager {
                 leftA = parseIntSafe(p[5], 0);
                 leftB = parseIntSafe(p[6], 0);
                 requireColorMatch = !"0".equals(p[7]);
+                if (p.length >= 10) {
+                    teamAName = p[8];
+                    teamBName = p[9];
+                    postLobby();
+                }
             }
         } else if (line.startsWith("ROUNDEND|")) {
             String[] p = line.split("\\|");
@@ -933,6 +988,7 @@ public final class LanRoomManager {
                             f.length >= 7 ? parseIntSafe(f[6], 0) : 0
                     ));
                     PlayerInfo me = cachedPlayers.get(cachedPlayers.size() - 1);
+                    me.ready = f.length >= 8 && "1".equals(f[7].trim());
                     if (me.id == localPlayerId) {
                         localTeamId = me.teamId;
                         localColorId = me.colorId;

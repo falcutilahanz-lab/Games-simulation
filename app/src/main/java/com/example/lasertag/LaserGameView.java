@@ -367,6 +367,17 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
         roomHudText = label == null ? "" : label;
     }
 
+    private volatile String boardAName = "A TEAM", boardBName = "B TEAM";
+    private volatile int boardAScore = 0, boardBScore = 0;
+
+    /** Center HUD panel: "A TEAM 1 / 0 B TEAM" (team colors) like the UI preview. */
+    public void setTeamScoreboard(String aName, int aScore, String bName, int bScore) {
+        boardAName = aName == null ? "A TEAM" : aName;
+        boardBName = bName == null ? "B TEAM" : bName;
+        boardAScore = aScore;
+        boardBScore = bScore;
+    }
+
     private volatile int remoteScore = 0;
     private volatile float pendingHp = -1f;
 
@@ -1774,28 +1785,39 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
         text.setTextAlign(Paint.Align.RIGHT);
         text.setTextSize(22f * u);
         text.setColor(gunState == GunState.EMPTY ? 0xFFFF4D57 : 0xFF94A5BA);
-        c.drawText(Math.round(playerHp) + " · " + stateLabel(), hpX + hpW, topY + barH + 28f * u, text);
+        c.drawText(Math.round(playerHp) + " · " + stateLabel() + " · " + score + " PTS", hpX + hpW, topY + barH + 28f * u, text);
 
         // ---------------------------------------------------------------------
         //  Top-Center: Scoring panel (wireframe 20666.jpg)
         // ---------------------------------------------------------------------
-        float scW = 0.16f * sw;
+        String rt = roomHudText;
+        boolean hasBoard = rt != null && !rt.isEmpty();
+        text.setTextSize(24f * u);
+        text.setTextAlign(Paint.Align.LEFT);
+        String sepText = "  " + boardAScore + " / " + boardBScore + "  ";
+        float wA = text.measureText(boardAName), wS = text.measureText(sepText), wB = text.measureText(boardBName);
+        float scW = Math.max(0.16f * sw, wA + wS + wB + 28f * density);
+        scW = Math.min(scW, 0.34f * sw);
         float scX = sw * 0.5f - scW * 0.5f;
+        float scH = barH + 22f * u;
         fill.setColor(0xC80C121A);
-        c.drawRoundRect(scX, topY, scX + scW, topY + barH + 22f * u, 6f * density, 6f * density, fill);
+        c.drawRoundRect(scX, topY, scX + scW, topY + scH, 6f * density, 6f * density, fill);
         stroke.setColor(0xFF35475E);
         stroke.setStrokeWidth(1.2f * density);
-        c.drawRoundRect(scX, topY, scX + scW, topY + barH + 22f * u, 6f * density, 6f * density, stroke);
+        c.drawRoundRect(scX, topY, scX + scW, topY + scH, 6f * density, 6f * density, stroke);
+
+        float tx = sw * 0.5f - (wA + wS + wB) * 0.5f;
+        text.setColor(0xFF1AD1E5);
+        c.drawText(boardAName, tx, topY + 28f * u, text);
+        text.setColor(0xFFECF2F8);
+        c.drawText(sepText, tx + wA, topY + 28f * u, text);
+        text.setColor(0xFFFF4D57);
+        c.drawText(boardBName, tx + wA + wS, topY + 28f * u, text);
 
         text.setTextAlign(Paint.Align.CENTER);
-        text.setTextSize(26f * u);
-        text.setColor(0xFFECF2F8);
-        c.drawText(scoreText, sw * 0.5f, topY + 28f * u, text);
-
-        String rt = roomHudText;
-        if (!rt.isEmpty()) {
+        if (hasBoard) {
             text.setTextSize(17f * u);
-            text.setColor(0xFF1AD1E5);
+            text.setColor(0xFF94A5BA);
             c.drawText(rt, sw * 0.5f, topY + 50f * u, text);
         }
 
