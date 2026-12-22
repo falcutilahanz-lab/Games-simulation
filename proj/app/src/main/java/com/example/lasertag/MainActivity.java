@@ -159,6 +159,7 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
     // State
     private LanRoomManager roomManager;
     private VoiceAnnouncementManager voiceAnnouncements;
+    private MusicManager musicManager;
     private boolean cameraAttached = false;
     private boolean askedOnce = false;
     private boolean inMatch = false;
@@ -222,6 +223,7 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
         bindViews();
         roomManager = new LanRoomManager(this);
         voiceAnnouncements = new VoiceAnnouncementManager(this, "voice_announcement");
+        musicManager = new MusicManager(this, "background_music", "battle_music");
         loadSavedSettings();
 
         gameView.setShotListener((normAimX, normAimY, ammoRemaining, detectedColor) -> {
@@ -850,6 +852,7 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
 
     private void showPauseMenu() {
         if (!inMatch || isMatchPaused) return;
+        if (musicManager != null) musicManager.pause();
         isMatchPaused = true;
         btnPauseRetry.setVisibility(lastIsHost ? View.VISIBLE : View.GONE);
         gameView.setInputEnabled(false);
@@ -859,6 +862,7 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
 
     private void hidePauseMenu() {
         isMatchPaused = false;
+        if (inMatch && musicManager != null) musicManager.resume();
         pausePanel.setVisibility(View.GONE);
         if (inMatch) gameView.setInputEnabled(true);
     }
@@ -937,6 +941,7 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
     }
 
     private void showMenuGroup() {
+        if (musicManager != null) musicManager.playBackground();
         settingsOpenedFromRoom = false;
         hideAllLobbyGroups();
         menuGroup.setVisibility(View.VISIBLE);
@@ -960,6 +965,7 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
     }
 
     private void showRoomGroup(boolean isHost) {
+        if (musicManager != null) musicManager.playBackground();
         lastIsHost = isHost;
         hideAllLobbyGroups();
         roomGroup.setVisibility(View.VISIBLE);
@@ -983,6 +989,7 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
     }
 
     private void completeEnterMatch() {
+        if (musicManager != null) musicManager.playBattle();
         vsIntroPanel.setVisibility(View.GONE);
         inMatch = true;
         isMatchPaused = false;
@@ -1404,6 +1411,7 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
     @Override
     protected void onResume() {
         super.onResume();
+        if (musicManager != null) musicManager.resume();
         enterImmersive();
         if (hasCamera() && permissionPanel.getVisibility() == View.VISIBLE) {
             startCameraAndLobby();
@@ -1414,6 +1422,7 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
     @Override
     protected void onPause() {
         if (voiceAnnouncements != null) voiceAnnouncements.stop();
+        if (musicManager != null) musicManager.pause();
         gameView.onHostPause();
         super.onPause();
     }
@@ -1429,6 +1438,10 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
         if (voiceAnnouncements != null) {
             voiceAnnouncements.release();
             voiceAnnouncements = null;
+        }
+        if (musicManager != null) {
+            musicManager.release();
+            musicManager = null;
         }
         gameView.onHostDestroy();
         super.onDestroy();
