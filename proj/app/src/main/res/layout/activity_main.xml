@@ -1232,6 +1232,13 @@
             android:padding="18dp"
             android:visibility="gone">
 
+            <ScrollView
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:fillViewport="true"
+                android:clipToPadding="false"
+                android:scrollbars="vertical">
+
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -1406,6 +1413,7 @@
                     android:textColor="@color/lt_text_muted"
                     android:textSize="10sp" />
             </LinearLayout>
+            </ScrollView>
         </LinearLayout>
 
         <!-- =============================================================== -->
