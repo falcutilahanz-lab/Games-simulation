@@ -29,14 +29,15 @@ public final class SoundManager {
     public static final int EMPTY = 5;
     public static final int DAMAGE = 6;
     public static final int EXPLODE = 7;
-    private static final int COUNT = 8;
+    public static final int CLICK = 8;
+    private static final int COUNT = 9;
 
-    /** res/raw names (without extension). Drop sfx_*.mp3/.wav/.ogg into res/raw to override. */
+    /** res/raw names (without extension). Drop sfx_*.mp3/.wav/.ogg and click.mp3 into res/raw to override. */
     private static final String[] RAW_NAMES = {
             "sfx_laser_shot", "sfx_hit", "sfx_mag_out", "sfx_mag_in",
-            "sfx_slide_rack", "sfx_empty", "sfx_damage", "sfx_explosion"
+            "sfx_slide_rack", "sfx_empty", "sfx_damage", "sfx_explosion", "click"
     };
-    private static final float[] VOLUME = {0.70f, 0.80f, 0.80f, 0.85f, 0.85f, 0.70f, 0.90f, 1.00f};
+    private static final float[] VOLUME = {0.70f, 0.80f, 0.80f, 0.85f, 0.85f, 0.70f, 0.90f, 1.00f, 0.55f};
 
     private static final int SAMPLE_RATE = 22050;
     private static final int CACHE_VERSION = 1;
@@ -145,6 +146,7 @@ public final class SoundManager {
             case SLIDE:   return synthSlide(rnd);
             case EMPTY:   return synthEmpty(rnd);
             case DAMAGE:  return synthDamage(rnd);
+            case CLICK:   return synthClick(rnd);
             default:      return synthExplosion(rnd);
         }
     }
@@ -255,6 +257,21 @@ public final class SoundManager {
             float am = 0.6f + 0.4f * (float) Math.sin(2 * Math.PI * 28 * t);
             float env = (float) Math.exp(-t * 5.5) * Math.min(1f, t / 0.004f);
             b[n] = (sq + saw) * am * env + noise(rnd) * 0.12f * env;
+        }
+        return toPcm(b);
+    }
+
+    private short[] synthClick(Random rnd) {
+        float[] b = buffer(0.055f);
+        float lp = 0f;
+        for (int n = 0; n < b.length; n++) {
+            float t = n / (float) SAMPLE_RATE;
+            float nz = noise(rnd);
+            lp += (nz - lp) * 0.22f;
+            float transient = (nz - lp) * (float) Math.exp(-t * 105.0);
+            float tone = (float) Math.sin(2.0 * Math.PI * 1150.0 * t)
+                    * (float) Math.exp(-t * 75.0);
+            b[n] = transient * 0.32f + tone * 0.48f;
         }
         return toPcm(b);
     }
