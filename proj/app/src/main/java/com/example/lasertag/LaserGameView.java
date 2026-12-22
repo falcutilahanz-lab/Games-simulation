@@ -380,6 +380,19 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
 
     private volatile int remoteScore = 0;
     private volatile float pendingHp = -1f;
+    private volatile float hpAfterReset = -1f;
+    private volatile int respawnSecs = 0;
+    private volatile String[] specNames = new String[0];
+    private volatile int[] specTeams = new int[0], specHp = new int[0], specScore = new int[0];
+
+    /** HP the next reset should start with (rejoin mid-match). */
+    public void setHpAfterReset(float hp) { hpAfterReset = hp; }
+    public void setRespawnSeconds(int s) { respawnSecs = Math.max(0, s); }
+
+    /** Roster shown to an eliminated player (spectator view). */
+    public void setSpectatorRows(String[] names, int[] teams, int[] hp, int[] pts) {
+        specTeams = teams; specHp = hp; specScore = pts; specNames = names;
+    }
 
     public void setRemoteScore(int newScore) {
         remoteScore = Math.max(0, newScore);
@@ -657,6 +670,10 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
             hue = 60f * (((r - g) / (float) delta) + 4f);
         }
         if (hue < 0f) hue += 360f;
+
+        // Skin and wood sit in the red/orange hues with moderate saturation; marker
+        // colors are much more saturated, so ask for more there to avoid false locks.
+        if ((hue < 45f || hue >= 345f) && delta / (float) max < 0.50f) return LanRoomManager.COLOR_NONE;
 
         // Boundaries are tuned around the app's actual marker colors:
         // red, orange, yellow, green, cyan, blue, purple and pink.
@@ -1177,6 +1194,9 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
         score = remoteScore;
         pendingHp = -1f;
         playerHp = PLAYER_MAX_HP;
+        float startHp = hpAfterReset;
+        hpAfterReset = -1f;
+        if (startHp >= 0f && startHp < PLAYER_MAX_HP) playerHp = startHp;
         pendingRemoteDamage = 0f;
         pendingHitFx = false;
         ammo = MAG_SIZE;
@@ -1193,7 +1213,7 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
         magRot = 0f;
         rackOffset = 0f;
         damageFlash = 0f;
-        gameOver = false;
+        gameOver = playerHp <= 0f;
         gameOverT = 0f;
         shakeMag = 0f;
         scoreText = "SCORE " + score;
@@ -1234,7 +1254,22 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
         if (hostHp >= 0f) {
             pendingHp = -1f;
             if (hostHp < playerHp) applyDamageInternal(playerHp - hostHp);
-            else playerHp = hostHp;
+            else {
+                if (gameOver && hostHp > 0f) {          // respawned by the host
+                    gameOver = false;
+                    gameOverT = 0f;
+                    ammo = MAG_SIZE;
+                    gunState = GunState.IDLE;
+                    stateT = 0f;
+                    manualReload = false;
+                    fireCooldown = 0f;
+                    triggerReleased = true;
+                    fireHeld = false;
+                    damageFlash = 0.6f;
+                    if (sfxEnabled && sound != null) sound.play(SoundManager.MAG_IN);
+                }
+                playerHp = hostHp;
+            }
         }
 
         float remoteDmg = pendingRemoteDamage;
@@ -1967,20 +2002,57 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
     private void drawGameOver(Canvas c) {
         float u = sh / 1080f;
         float a = Math.min(1f, gameOverT / 0.6f);
-        fill.setColor(argb(0x000000, 0.6f * a));
+        fill.setColor(argb(0x000000, 0.55f * a));
         c.drawRect(0f, 0f, sw, sh, fill);
         text.setShadowLayer(4f * density, 0f, 1.5f * density, 0xCC000000);
         text.setTextAlign(Paint.Align.CENTER);
-        text.setTextSize(96f * u);
+        text.setTextSize(78f * u);
         text.setColor(argb(0xFF3B30, a));
-        c.drawText("ELIMINATED", sw * 0.5f, sh * 0.42f, text);
-        text.setTextSize(44f * u);
-        text.setColor(argb(0xFFFFFF, a));
-        c.drawText(scoreText, sw * 0.5f, sh * 0.54f, text);
-        if (gameOverT > 0.7f) {
-            text.setTextSize(34f * u);
+        c.drawText("ELIMINATED", sw * 0.5f, sh * 0.22f, text);
+
+        text.setTextSize(32f * u);
+        if (respawnSecs > 0) {
+            int left = Math.max(0, (int) Math.ceil(respawnSecs - gameOverT));
+            text.setColor(argb(0x00E5FF, a));
+            c.drawText("RESPAWN IN " + left, sw * 0.5f, sh * 0.30f, text);
+        } else if (gameOverT > 0.7f) {
             text.setColor(argb(0x00E5FF, 0.6f + 0.4f * (float) Math.sin(time * 5f)));
-            c.drawText("WAITING FOR HOST RESET", sw * 0.5f, sh * 0.66f, text);
+            c.drawText("SPECTATING · WAITING FOR NEXT ROUND", sw * 0.5f, sh * 0.30f, text);
+        }
+
+        // Spectator roster: who is still alive and how everyone is scoring.
+        String[] names = specNames;
+        int[] teams = specTeams, hps = specHp, pts = specScore;
+        int n = Math.min(names.length, Math.min(teams.length, Math.min(hps.length, pts.length)));
+        if (n > 0 && gameOverT > 0.3f) {
+            float rowH = 40f * u, panW = Math.min(sw * 0.62f, 760f * u);
+            float panH = rowH * (n + 1) + 24f * u, px = sw * 0.5f - panW * 0.5f, py = sh * 0.36f;
+            fill.setColor(0xB00C121A);
+            c.drawRoundRect(px, py, px + panW, py + panH, 8f * density, 8f * density, fill);
+            stroke.setColor(0xFF35475E);
+            stroke.setStrokeWidth(1.2f * density);
+            c.drawRoundRect(px, py, px + panW, py + panH, 8f * density, 8f * density, stroke);
+            text.setTextSize(24f * u);
+            float y = py + 12f * u + rowH * 0.75f;
+            text.setColor(0xFF94A5BA);
+            text.setTextAlign(Paint.Align.LEFT);
+            c.drawText("PLAYER", px + 20f * u, y, text);
+            text.setTextAlign(Paint.Align.RIGHT);
+            c.drawText("HP", px + panW * 0.72f, y, text);
+            c.drawText("PTS", px + panW - 20f * u, y, text);
+            for (int i = 0; i < n; i++) {
+                y += rowH;
+                boolean dead = hps[i] <= 0;
+                int base = teams[i] == LanRoomManager.TEAM_B ? 0xFFFF4D57 : 0xFF1AD1E5;
+                text.setColor(dead ? 0xFF6B7788 : base);
+                text.setTextAlign(Paint.Align.LEFT);
+                c.drawText(names[i], px + 20f * u, y, text);
+                text.setTextAlign(Paint.Align.RIGHT);
+                c.drawText(dead ? "OUT" : String.valueOf(hps[i]), px + panW * 0.72f, y, text);
+                text.setColor(dead ? 0xFF6B7788 : 0xFFECF2F8);
+                c.drawText(String.valueOf(pts[i]), px + panW - 20f * u, y, text);
+            }
+            text.setTextAlign(Paint.Align.CENTER);
         }
         text.clearShadowLayer();
     }

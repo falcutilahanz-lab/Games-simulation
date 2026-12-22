@@ -102,6 +102,9 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
     private View boxSetRound;
     private Button btnTimerCycle;
     private Button btnRoundCycle;
+    private Button btnRespawnCycle;
+    private static final int[] RESPAWN_PRESETS = {0, 3, 5, 10};
+    private int respawnIndex = 0;
     private Button btnDmg10;
     private Button btnDmg20;
     private Button btnDmg25;
@@ -259,6 +262,7 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
         boxSetRound = findViewById(R.id.boxSetRound);
         btnTimerCycle = findViewById(R.id.btnTimerCycle);
         btnRoundCycle = findViewById(R.id.btnRoundCycle);
+        btnRespawnCycle = findViewById(R.id.btnRespawnCycle);
         btnDmg10 = findViewById(R.id.btnDmg10);
         btnDmg20 = findViewById(R.id.btnDmg20);
         btnDmg25 = findViewById(R.id.btnDmg25);
@@ -375,6 +379,12 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
             syncGameModeUI();
             saveSettings();
         });
+        btnRespawnCycle.setOnClickListener(v -> {
+            if (!lastIsHost) return;
+            respawnIndex = (respawnIndex + 1) % RESPAWN_PRESETS.length;
+            syncGameModeUI();
+            saveSettings();
+        });
         btnRoundCycle.setOnClickListener(v -> {
             if (!lastIsHost) return;
             roundPresetIndex = (roundPresetIndex + 1) % ROUND_PRESETS.length;
@@ -402,7 +412,7 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
             int seconds = gameModeType == MODE_LAST_STANDING
                     ? Integer.parseInt(TIMER_PRESETS[timerPresetIndex].split(" ")[0]) * 60 : 0;
             int bestOf = gameModeType == MODE_ROUND ? new int[]{1, 3, 5, 7}[roundPresetIndex] : 0;
-            roomManager.setMatchRules(seconds, bestOf);
+            roomManager.setMatchRules(seconds, bestOf, seconds > 0 ? RESPAWN_PRESETS[respawnIndex] : 0);
             roomManager.startMatchAsHost();
         });
         btnReadyToggle.setOnClickListener(v -> {
@@ -486,6 +496,7 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
         gameModeType = prefs.getInt("game_mode_type", MODE_UNSET);
         timerPresetIndex = prefs.getInt("timer_preset_index", 1);
         roundPresetIndex = prefs.getInt("round_preset_index", 1);
+        respawnIndex = Math.max(0, Math.min(RESPAWN_PRESETS.length - 1, prefs.getInt("respawn_index", 0)));
         if (timerPresetIndex < 0 || timerPresetIndex >= TIMER_PRESETS.length) timerPresetIndex = 1;
         if (roundPresetIndex < 0 || roundPresetIndex >= ROUND_PRESETS.length) roundPresetIndex = 1;
         teamAName = prefs.getString("team_a_name", "A TEAM");
@@ -514,6 +525,7 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
                 .putInt("game_mode_type", gameModeType)
                 .putInt("timer_preset_index", timerPresetIndex)
                 .putInt("round_preset_index", roundPresetIndex)
+                .putInt("respawn_index", respawnIndex)
                 .putString("team_a_name", teamAName)
                 .putString("team_b_name", teamBName)
                 .putBoolean("sfx_enabled", sfxEnabled)
@@ -551,6 +563,7 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
         btnModeLastStanding.setEnabled(isHost);
         btnModeRound.setEnabled(isHost);
         btnTimerCycle.setEnabled(isHost);
+        btnRespawnCycle.setEnabled(isHost);
         btnRoundCycle.setEnabled(isHost);
         btnDmg10.setEnabled(isHost);
         btnDmg20.setEnabled(isHost);
@@ -565,6 +578,7 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
         boxSetRound.setVisibility(gameModeType == MODE_ROUND ? View.VISIBLE : View.GONE);
 
         btnTimerCycle.setText(TIMER_PRESETS[timerPresetIndex]);
+        btnRespawnCycle.setText(RESPAWN_PRESETS[respawnIndex] == 0 ? "OFF" : RESPAWN_PRESETS[respawnIndex] + " SEC");
         btnRoundCycle.setText(ROUND_PRESETS[roundPresetIndex]);
 
         btnDmg10.setSelected(shotDamage == 10);
@@ -827,6 +841,10 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
         btnLeaveMatch.setVisibility(View.VISIBLE);
         gameView.setVisibility(View.VISIBLE);
         tvMatchScoreboard.setVisibility(View.GONE); // HUD panel draws the team score now
+        // Rejoining mid-match keeps the HP the host has on record (0 = still out).
+        for (LanRoomManager.PlayerInfo p : lastPlayers) {
+            if (p.id == roomManager.getLocalPlayerId()) gameView.setHpAfterReset(p.hp);
+        }
         gameView.requestMatchReset();
         gameView.setInputEnabled(true);
         uiHandler.removeCallbacks(hudTick);
@@ -935,7 +953,7 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
     private String formatHudModeText() {
         int left = roomManager.getSecondsLeft();
         if (left >= 0) {
-            return String.format(java.util.Locale.US, "%d:%02d · ALIVE", left / 60, left % 60);
+            return String.format(java.util.Locale.US, "%d:%02d · " + (roomManager.getRespawnSeconds() > 0 ? "RESPAWN" : "ALIVE"), left / 60, left % 60);
         }
         if (roomManager.getBestOf() > 0) {
             int round = roomManager.getWins(LanRoomManager.TEAM_A)
@@ -953,6 +971,15 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
             else a += p.score;
         }
         gameView.setTeamScoreboard(teamAName, a, teamBName, b);
+        gameView.setRespawnSeconds(roomManager.getRespawnSeconds());
+        int n = lastPlayers.size();
+        String[] names = new String[n];
+        int[] teams = new int[n], hps = new int[n], pts = new int[n];
+        for (int i = 0; i < n; i++) {
+            LanRoomManager.PlayerInfo p = lastPlayers.get(i);
+            names[i] = p.name; teams[i] = p.teamId; hps[i] = p.hp; pts[i] = p.score;
+        }
+        gameView.setSpectatorRows(names, teams, hps, pts);
         gameView.setRoomHudText(formatHudModeText());
     }
 
@@ -1036,6 +1063,11 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
     @Override
     public void onDamageTaken(int amount, int newHp) {
         gameView.setRemoteHp(newHp);
+    }
+
+    @Override
+    public void onRespawned() {
+        gameView.setRemoteHp(100f);
     }
 
     @Override

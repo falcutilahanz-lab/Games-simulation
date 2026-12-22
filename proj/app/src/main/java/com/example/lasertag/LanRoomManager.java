@@ -20,6 +20,8 @@ import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.List;
 import java.util.Random;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -118,6 +120,7 @@ public final class LanRoomManager {
         void onMatchEnded(int winningTeamId);
         void onMatchReset();
         void onRoundEnded(int winningTeamId, int winsA, int winsB);
+        void onRespawned();
         void onDisconnected(String reason);
     }
 
@@ -157,6 +160,13 @@ public final class LanRoomManager {
     private volatile long liveAt = 0L, endsAt = 0L;
     private int pingTick = 0;
     private volatile String teamAName = "A TEAM", teamBName = "B TEAM";
+    private volatile int respawnSeconds = 0;
+    private static final long AWAY_GRACE_MS = 45000L;      // rejoin window after a drop
+    private static final long RESPAWN_PROTECT_MS = 2000L;  // no damage right after respawn
+    // All three maps are guarded by hostPlayers.
+    private final Map<Integer, Long> awayUntil = new HashMap<>();
+    private final Map<Integer, Long> protectUntil = new HashMap<>();
+    private final Map<Integer, ClientSession> sessionById = new HashMap<>();
 
     // Client state
     private ExecutorService clientSender;
@@ -273,10 +283,16 @@ public final class LanRoomManager {
     }
 
     /** bestOf 0 = single elimination round; seconds 0 = no time limit. Call before starting. */
-    public void setMatchRules(int seconds, int bestOf) {
+    public void setMatchRules(int seconds, int bestOf) { setMatchRules(seconds, bestOf, 0); }
+
+    /** respawnSecs > 0 only applies to timed single-round matches (Last Standing + timer). */
+    public void setMatchRules(int seconds, int bestOf, int respawnSecs) {
         ruleSeconds = Math.max(0, seconds);
         ruleBestOf = Math.max(0, bestOf);
+        respawnSeconds = Math.max(0, respawnSecs);
     }
+    public int getRespawnSeconds() { return respawnMode() ? respawnSeconds : 0; }
+    private boolean respawnMode() { return respawnSeconds > 0 && ruleSeconds > 0 && ruleBestOf == 0; }
     public String getTeamName(int teamId) { return teamId == TEAM_B ? teamBName : teamAName; }
 
     /** Host only: team names are shared so every phone shows the same ones. */
@@ -345,6 +361,7 @@ public final class LanRoomManager {
         localIp = findLocalIpv4();
         ruleSeconds = 0;
         ruleBestOf = 0;
+        respawnSeconds = 0;
         teamAName = "A TEAM";
         teamBName = "B TEAM";
 
@@ -395,6 +412,7 @@ public final class LanRoomManager {
     private void startRound() {
         synchronized (hostPlayers) {
             for (PlayerInfo p : hostPlayers) p.hp = MAX_HP;
+            protectUntil.clear();
             matchFinished = false;
             roundActive = true;
             liveAt = now() + COUNTDOWN_MS;
@@ -406,9 +424,14 @@ public final class LanRoomManager {
         }
     }
 
+    private String rulesLine() {
+        return "RULES|" + ruleSeconds + "|" + ruleBestOf + "|" + winsA + "|" + winsB
+                + "|" + leftA + "|" + leftB + "|" + (requireColorMatch ? 1 : 0)
+                + "|" + teamAName + "|" + teamBName + "|" + respawnSeconds;
+    }
+
     private void broadcastRules() {
-        broadcastToAll("RULES|" + ruleSeconds + "|" + ruleBestOf + "|" + winsA + "|" + winsB
-                + "|" + leftA + "|" + leftB + "|" + (requireColorMatch ? 1 : 0) + "|" + teamAName + "|" + teamBName);
+        broadcastToAll(rulesLine());
     }
 
     private int count(int teamId, boolean aliveOnly) {
@@ -427,13 +450,20 @@ public final class LanRoomManager {
             endMatch(a > 0 ? TEAM_A : b > 0 ? TEAM_B : 0);
             return;
         }
-        if (!roundActive) return;
+        if (!roundActive || respawnMode()) return;   // respawn: only the clock ends the match
         boolean aliveA = count(TEAM_A, true) > 0, aliveB = count(TEAM_B, true) > 0;
         if (!aliveA || !aliveB) finishRound(aliveA ? TEAM_A : aliveB ? TEAM_B : 0);
     }
 
     /** Time limit: more survivors wins, then more total HP, otherwise a draw. */
     private int timeUpWinner() {
+        if (respawnMode()) {                       // respawn: kills/score decide
+            int a = leftA, b = leftB;
+            for (PlayerInfo p : hostPlayers) {
+                if (p.teamId == TEAM_A) a += p.score; else b += p.score;
+            }
+            return a > b ? TEAM_A : b > a ? TEAM_B : 0;
+        }
         int diff = count(TEAM_A, true) - count(TEAM_B, true);
         if (diff == 0) {
             for (PlayerInfo p : hostPlayers) diff += p.teamId == TEAM_A ? p.hp : -p.hp;
@@ -565,45 +595,70 @@ public final class LanRoomManager {
             int requestedTeam = joinParts.length > 3
                     ? parseIntSafe(joinParts[3], TEAM_A) : TEAM_A;
             if (requestedTeam != TEAM_A && requestedTeam != TEAM_B) requestedTeam = TEAM_A;
+            boolean isRejoin = false;
             synchronized (hostPlayers) {
                 if (gen != generation) {
                     sock.close();
                     return;
                 }
                 if (matchRunning) {
-                    out.write("IN_MATCH\n");
-                    out.flush();
-                    sock.close();
-                    return;
-                }
-                if (hostPlayers.size() >= MAX_PLAYERS) {
-                    out.write("FULL\\n");
-                    out.flush();
-                    sock.close();
-                    return;
-                }
-                colorId = pickNextColor(requestedColor);
-                if (colorId == COLOR_NONE) {
-                    out.write("COLORS_FULL\\n");
-                    out.flush();
-                    sock.close();
-                    return;
-                }
-                pid = nextId++;
-                for (PlayerInfo p : hostPlayers) {
-                    if (p.name.equalsIgnoreCase(pname)) {     // keep names distinguishable
-                        pname = pname.substring(0, Math.min(10, pname.length())) + " " + pid;
-                        break;
+                    // Only a player who was already in this match may come back (same name).
+                    PlayerInfo back = null;
+                    for (PlayerInfo p : hostPlayers) {
+                        if (p.id != localPlayerId && p.name.equalsIgnoreCase(pname)) { back = p; break; }
                     }
+                    if (back == null) {
+                        out.write("IN_MATCH\n");
+                        out.flush();
+                        sock.close();
+                        return;
+                    }
+                    ClientSession old = sessionById.remove(back.id);
+                    if (old != null) old.close();
+                    awayUntil.remove(back.id);
+                    pid = back.id;
+                    colorId = back.colorId;
+                    teamId = back.teamId;
+                    isRejoin = true;
+                } else {
+                    if (hostPlayers.size() >= MAX_PLAYERS) {
+                        out.write("FULL\n");
+                        out.flush();
+                        sock.close();
+                        return;
+                    }
+                    colorId = pickNextColor(requestedColor);
+                    if (colorId == COLOR_NONE) {
+                        out.write("COLORS_FULL\n");
+                        out.flush();
+                        sock.close();
+                        return;
+                    }
+                    pid = nextId++;
+                    for (PlayerInfo p : hostPlayers) {
+                        if (p.name.equalsIgnoreCase(pname)) {     // keep names distinguishable
+                            pname = pname.substring(0, Math.min(10, pname.length())) + " " + pid;
+                            break;
+                        }
+                    }
+                    teamId = requestedTeam;
+                    hostPlayers.add(new PlayerInfo(pid, pname, colorId, teamId, MAX_HP, 0));
                 }
-                teamId = requestedTeam;
-                hostPlayers.add(new PlayerInfo(pid, pname, colorId, teamId, MAX_HP, 0));
+                session = new ClientSession(pid, sock, out);
+                sessions.add(session);
+                sessionById.put(pid, session);
             }
-            session = new ClientSession(pid, sock, out);
-            sessions.add(session);
             session.send("WELCOME|" + pid + "|" + roomCode + "|" + colorId + "|" + teamId);
-            broadcastRules();
-            broadcastRoster();
+            if (isRejoin) {
+                session.send(rulesLine());
+                broadcastRoster();
+                session.send("START");
+                long left = endsAt > 0L ? Math.max(0L, endsAt - now()) : -1L;
+                if (left >= 0L) session.send("TIME|" + left);
+            } else {
+                broadcastRules();
+                broadcastRoster();
+            }
 
             String line;
             while (active && session.alive && (line = in.readLine()) != null) {
@@ -627,24 +682,52 @@ public final class LanRoomManager {
         } catch (IOException ignored) {
         } finally {
             if (session != null) {
-                sessions.remove(session);
-                session.close();
+                final ClientSession s = session;
                 synchronized (hostPlayers) {
-                    for (int i = hostPlayers.size() - 1; gen == generation && i >= 0; i--) {
-                        PlayerInfo p = hostPlayers.get(i);
-                        if (p.id != session.id) continue;
-                        if (p.teamId == TEAM_B) leftB += p.score;
-                        else leftA += p.score;
-                        hostPlayers.remove(i);
-                        broadcastToAll("LEFT|" + session.id);
-                        broadcastRules();
-                        broadcastRoster();
-                        checkRoundOver();
+                    sessions.remove(s);
+                    boolean current = sessionById.get(s.id) == s;   // false if the player already reconnected
+                    if (current) sessionById.remove(s.id);
+                    s.close();
+                    if (current && gen == generation) {
+                        if (matchRunning) {
+                            // Keep the slot (HP, score, team) so the player can rejoin.
+                            final long exp = now() + AWAY_GRACE_MS;
+                            final int id = s.id;
+                            awayUntil.put(id, exp);
+                            try {
+                                ticker.schedule(() -> {
+                                    synchronized (hostPlayers) {
+                                        Long cur = awayUntil.get(id);
+                                        if (gen == generation && cur != null && cur == exp) {
+                                            awayUntil.remove(id);
+                                            removePlayerLocked(id);
+                                        }
+                                    }
+                                }, AWAY_GRACE_MS, TimeUnit.MILLISECONDS);
+                            } catch (RuntimeException ignored) {}
+                        } else {
+                            removePlayerLocked(s.id);
+                        }
                     }
                 }
             } else {
                 try { sock.close(); } catch (IOException ignored) {}
             }
+        }
+    }
+
+    /** Caller holds hostPlayers. */
+    private void removePlayerLocked(int id) {
+        for (int i = hostPlayers.size() - 1; i >= 0; i--) {
+            PlayerInfo p = hostPlayers.get(i);
+            if (p.id != id) continue;
+            if (p.teamId == TEAM_B) leftB += p.score;
+            else leftA += p.score;
+            hostPlayers.remove(i);
+            broadcastToAll("LEFT|" + id);
+            broadcastRules();
+            broadcastRoster();
+            checkRoundOver();
         }
     }
 
@@ -713,6 +796,8 @@ public final class LanRoomManager {
             if (!roundActive || now() < liveAt || shooter == null || shooter.hp <= 0) return;
             if (endsAt > 0L && now() >= endsAt) return;
             for (PlayerInfo p : hostPlayers) {
+                Long prot = protectUntil.get(p.id);
+                if (prot != null && prot > now()) continue;          // just respawned
                 if (p.id != shooterId && p.teamId != shooter.teamId && p.hp > 0) {
                     if (!needColor || p.colorId == targetColorId) {
                         target = p;
@@ -738,6 +823,7 @@ public final class LanRoomManager {
                 broadcastToAll("KILL|" + targetId + "|" + shooterId);
             }
 
+            if (killed && respawnMode()) scheduleRespawn(targetId);
             if (targetId == localPlayerId) {
                 postIfCurrent(() -> listener.onDamageTaken(dmg, newHp));
             }
@@ -748,6 +834,26 @@ public final class LanRoomManager {
             broadcastRoster();
             checkRoundOver();
         }
+    }
+
+    private void scheduleRespawn(int id) {
+        final int gen = generation;
+        try {
+            ticker.schedule(() -> {
+                synchronized (hostPlayers) {
+                    if (gen != generation || !roundActive || !respawnMode()) return;
+                    for (PlayerInfo p : hostPlayers) {
+                        if (p.id == id && p.hp == 0) {
+                            p.hp = MAX_HP;
+                            protectUntil.put(id, now() + RESPAWN_PROTECT_MS);
+                            broadcastToAll("RESPAWN|" + id);
+                            broadcastRoster();
+                            if (id == localPlayerId) postIfCurrent(listener::onRespawned);
+                        }
+                    }
+                }
+            }, respawnSeconds, TimeUnit.SECONDS);
+        } catch (RuntimeException ignored) {}
     }
 
     private void broadcastRoster() {
@@ -893,7 +999,7 @@ public final class LanRoomManager {
         if (line.equals("FULL")) {
             postDisconnected("Room is full (max " + MAX_PLAYERS + " players).");
         } else if (line.equals("IN_MATCH")) {
-            postDisconnected("A match is in progress. Join after it ends.");
+            postDisconnected("A match is in progress. To rejoin, use the same name you played with.");
         } else if (line.startsWith("RULES|")) {
             String[] p = line.split("\\|");
             if (p.length >= 8) {
@@ -909,7 +1015,13 @@ public final class LanRoomManager {
                     teamBName = p[9];
                     postLobby();
                 }
+                if (p.length >= 11) respawnSeconds = parseIntSafe(p[10], 0);
             }
+        } else if (line.startsWith("RESPAWN|")) {
+            if (parseIntSafe(line.substring(8), -1) == localPlayerId) postIfCurrent(listener::onRespawned);
+        } else if (line.startsWith("TIME|")) {
+            int ms = parseIntSafe(line.substring(5), -1);
+            if (ms >= 0 && ruleSeconds > 0) endsAt = now() + ms;
         } else if (line.startsWith("ROUNDEND|")) {
             String[] p = line.split("\\|");
             if (p.length >= 4) {
@@ -1035,6 +1147,9 @@ public final class LanRoomManager {
     public void close() {
         synchronized (hostPlayers) {
             generation++;
+            awayUntil.clear();
+            protectUntil.clear();
+            sessionById.clear();
             matchRunning = roundActive = false;
             winsA = winsB = leftA = leftB = 0;
             endsAt = 0L;
