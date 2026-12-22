@@ -25,6 +25,7 @@ import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.SeekBar;
 
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
@@ -118,6 +119,11 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
     private Button btnSelectTeamColor;
     private Button btnToggleSfx;
     private Button btnToggleVib;
+    private LinearLayout audioControlsContainer;
+    private float backgroundMusicVolume = 0.55f;
+    private float battleMusicVolume = 0.55f;
+    private float voiceVolume = 1.0f;
+    private float sfxVolume = 1.0f;
 
     // Text & inputs
     private TextView tvLobbyStatus;
@@ -225,6 +231,7 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
         voiceAnnouncements = new VoiceAnnouncementManager(this, "voice_announcement");
         musicManager = new MusicManager(this, "background_music", "battle_music");
         loadSavedSettings();
+        buildAudioControls();
 
         gameView.setShotListener((normAimX, normAimY, ammoRemaining, detectedColor) -> {
             if (roomManager != null && roomManager.isActive()) {
@@ -293,6 +300,7 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
         btnSelectTeamColor = findViewById(R.id.btnSelectTeamColor);
         btnToggleSfx = findViewById(R.id.btnToggleSfx);
         btnToggleVib = findViewById(R.id.btnToggleVib);
+        audioControlsContainer = findViewById(R.id.audioControlsContainer);
 
         tvLobbyStatus = findViewById(R.id.tvLobbyStatus);
         tvMatchScoreboard = findViewById(R.id.tvMatchScoreboard);
@@ -509,6 +517,73 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
         saveSettings();
     }
 
+
+    private interface AudioVolumeSetter {
+        void set(float value);
+    }
+
+    /** Builds four independent, persistent audio level controls. */
+    private void buildAudioControls() {
+        audioControlsContainer.removeAllViews();
+        addAudioSlider("BACKGROUND MUSIC", backgroundMusicVolume,
+                value -> {
+                    backgroundMusicVolume = value;
+                    musicManager.setBackgroundVolume(value);
+                });
+        addAudioSlider("BATTLE MUSIC", battleMusicVolume,
+                value -> {
+                    battleMusicVolume = value;
+                    musicManager.setBattleVolume(value);
+                });
+        addAudioSlider("VOICE ANNOUNCEMENTS", voiceVolume,
+                value -> {
+                    voiceVolume = value;
+                    voiceAnnouncements.setVolume(value);
+                });
+        addAudioSlider("SOUND EFFECTS", sfxVolume,
+                value -> {
+                    sfxVolume = value;
+                    gameView.setSfxVolume(value);
+                });
+    }
+
+    private void addAudioSlider(String label, float initialValue, AudioVolumeSetter setter) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.VERTICAL);
+        row.setPadding(0, dp(3), 0, dp(2));
+
+        TextView heading = new TextView(this);
+        heading.setTextColor(ContextCompat.getColor(this, R.color.lt_text_primary));
+        heading.setTextSize(10f);
+        heading.setTypeface(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD);
+        heading.setText(label + "  ·  " + Math.round(initialValue * 100f) + "%");
+        row.addView(heading, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        SeekBar slider = new SeekBar(this);
+        slider.setMax(100);
+        slider.setProgress(Math.round(initialValue * 100f));
+        slider.setContentDescription(label + " volume");
+        row.addView(slider, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(30)));
+
+        slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                float value = progress / 100f;
+                heading.setText(label + "  ·  " + progress + "%");
+                if (fromUser) {
+                    setter.set(value);
+                    saveSettings();
+                }
+            }
+            @Override public void onStartTrackingTouch(SeekBar seekBar) {}
+            @Override public void onStopTrackingTouch(SeekBar seekBar) {}
+        });
+
+        audioControlsContainer.addView(row, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+    }
+
     private void toggleSfx() {
         sfxEnabled = !sfxEnabled;
         gameView.setSfxEnabled(sfxEnabled);
@@ -548,13 +623,21 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
         teamBName = prefs.getString("team_b_name", "B TEAM");
         sfxEnabled = prefs.getBoolean("sfx_enabled", true);
         vibrateEnabled = prefs.getBoolean("vibrate_enabled", true);
+        backgroundMusicVolume = prefs.getFloat("background_music_volume", 0.55f);
+        battleMusicVolume = prefs.getFloat("battle_music_volume", 0.55f);
+        voiceVolume = prefs.getFloat("voice_volume", 1.0f);
+        sfxVolume = prefs.getFloat("sfx_volume", 1.0f);
 
         roomManager.setPreferredColorId(selectedTeamColor);
         roomManager.setPreferredTeamId(selectedTeamId);
         roomManager.setRequireColorMatch(requireColorMatch);
         roomManager.setShotDamage(shotDamage);
         gameView.setSfxEnabled(sfxEnabled);
+        gameView.setSfxVolume(sfxVolume);
         gameView.setVibrateEnabled(vibrateEnabled);
+        musicManager.setBackgroundVolume(backgroundMusicVolume);
+        musicManager.setBattleVolume(battleMusicVolume);
+        voiceAnnouncements.setVolume(voiceVolume);
 
         syncTeamNames();
         syncSettingsLabels();
@@ -575,6 +658,10 @@ public class MainActivity extends AppCompatActivity implements LanRoomManager.Li
                 .putString("team_b_name", teamBName)
                 .putBoolean("sfx_enabled", sfxEnabled)
                 .putBoolean("vibrate_enabled", vibrateEnabled)
+                .putFloat("background_music_volume", backgroundMusicVolume)
+                .putFloat("battle_music_volume", battleMusicVolume)
+                .putFloat("voice_volume", voiceVolume)
+                .putFloat("sfx_volume", sfxVolume)
                 .apply();
     }
 
