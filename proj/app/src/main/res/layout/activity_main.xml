@@ -1064,6 +1064,29 @@
                             android:textColor="@color/lt_team_a"
                             android:textSize="12sp"
                             android:textStyle="bold" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp"
+                            android:fontFamily="monospace"
+                            android:text="RESPAWN"
+                            android:textColor="@color/lt_text_secondary"
+                            android:textSize="10sp"
+                            android:textStyle="bold" />
+
+                        <androidx.appcompat.widget.AppCompatButton
+                            android:id="@+id/btnRespawnCycle"
+                            android:layout_width="match_parent"
+                            android:layout_height="34dp"
+                            android:layout_marginTop="6dp"
+                            android:background="@drawable/bg_input_box"
+                            android:fontFamily="monospace"
+                            android:text="OFF"
+                            android:textAllCaps="true"
+                            android:textColor="@color/lt_team_a"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
                     </LinearLayout>
 
                     <!-- Set Round (visible ONLY for Round) -->
