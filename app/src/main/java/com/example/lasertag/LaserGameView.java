@@ -7,6 +7,7 @@ import android.content.res.Resources;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Path;
@@ -186,11 +187,13 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
     private volatile boolean resetRequested = false;
     private volatile ShotListener shotListener;
     private volatile int enemyColorMask = 0;
+    private volatile String[] targetNamesByColor = new String[9];
+    private volatile int[] targetTeamsByColor = new int[9];
+    private volatile int[] targetHpByColor = new int[9];
     private volatile int detectedTargetColor = LanRoomManager.COLOR_NONE;
-    /** The detected color stays "locked" for a short time so it does not flicker between frames. */
-    private volatile long lockHoldUntilMs = 0L;
-    private static final long LOCK_HOLD_MS = 250L;
-    private final int[] colorVotes = new int[5]; // analysis thread only
+    private int candidateTargetColor = LanRoomManager.COLOR_NONE;
+    private int candidateColorFrames = 0;
+    private int targetMissFrames = 0;
     private volatile String roomHudText = "";
 
     private float damageFlash = 0f;
@@ -241,6 +244,7 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
     private final Matrix baseGunMatrix = new Matrix();
     private final Matrix gunInvMatrix = new Matrix();
     private Bitmap gunBmp, magBmp, slideBmp, flashBmp;
+    private VX9SpriteAnimator vx9Animator;
     private volatile boolean assetsReady = false;
 
     private final Matrix gunMatrix = new Matrix();
@@ -277,6 +281,8 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
     private ExecutorService analysisExecutor;
     private boolean cameraBinding = false;
     private int frameCounter = 0;
+    // Reused by the single-threaded camera analyzer to avoid per-frame allocations.
+    private final int[] colorVoteCounts = new int[9];
     private volatile int cameraLuma = -1;
     private volatile String cameraStatus = "";
 
@@ -351,12 +357,22 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
         enemyColorMask = mask;
     }
 
+    public void setTargetPlayers(String[] namesByColor, int[] teamsByColor, int[] hpByColor) {
+        targetNamesByColor = namesByColor == null ? new String[9] : namesByColor.clone();
+        targetTeamsByColor = teamsByColor == null ? new int[9] : teamsByColor.clone();
+        targetHpByColor = hpByColor == null ? new int[9] : hpByColor.clone();
+    }
+
     public void setRoomHudText(String label) {
         roomHudText = label == null ? "" : label;
     }
 
+    private volatile int remoteScore = 0;
+    private volatile float pendingHp = -1f;
+
     public void setRemoteScore(int newScore) {
-        score = Math.max(0, newScore);
+        remoteScore = Math.max(0, newScore);
+        score = remoteScore;
         scoreText = "SCORE " + score;
     }
 
@@ -364,13 +380,9 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
         if (dmg > 0f) pendingRemoteDamage += dmg;
     }
 
+    /** Host-authoritative HP; applied once, with damage effects, on the game thread. */
     public void setRemoteHp(float hp) {
-        playerHp = clamp(hp, 0f, PLAYER_MAX_HP);
-        if (playerHp <= 0f && !gameOver) {
-            gameOver = true;
-            gameOverT = 0f;
-            fireHeld = false;
-        }
+        pendingHp = clamp(hp, 0f, PLAYER_MAX_HP);
     }
 
     public void onRemoteHitConfirmed(float normX, float normY, boolean eliminated) {
@@ -385,7 +397,7 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
     }
 
     public int getDetectedTargetColor() {
-        return lockedColor();
+        return detectedTargetColor;
     }
 
     public void setSfxEnabled(boolean enabled) {
@@ -474,18 +486,16 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
                 analysis.setAnalyzer(analysisExecutor, this::analyzeFrame);
 
                 cameraProvider.unbindAll();
-                boolean analysisOk = true;
                 try {
                     cameraProvider.bindToLifecycle(lifecycleOwner,
                             CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis);
                 } catch (Exception two) {
-                    analysisOk = false;
                     analysis.clearAnalyzer();
                     cameraProvider.unbindAll();
                     cameraProvider.bindToLifecycle(lifecycleOwner,
                             CameraSelector.DEFAULT_BACK_CAMERA, preview);
                 }
-                cameraStatus = analysisOk ? "" : "COLOR LOCK UNAVAILABLE (camera analysis failed)";
+                cameraStatus = "";
             } catch (Exception e) {
                 cameraStatus = "CAMERA ERROR";
                 cameraBinding = false;
@@ -493,21 +503,10 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
         }, ContextCompat.getMainExecutor(app));
     }
 
-    /** Detected badge color, or COLOR_NONE once the short hold time has expired. */
-    private int lockedColor() {
-        return (System.nanoTime() / 1000000L < lockHoldUntilMs)
-                ? detectedTargetColor : LanRoomManager.COLOR_NONE;
-    }
-
-    private static int clamp255(int v) {
-        return v < 0 ? 0 : (v > 255 ? 255 : v);
-    }
-
     /**
-     * Samples a 48x48 patch at the center of the YUV_420_888 frame (16x16 sample points). Every
-     * sample point votes for a badge color by HUE, and a color wins when at least 20% of the
-     * samples agree. This is much more tolerant than averaging the patch (a badge only needs to
-     * fill part of the crosshair area, and washed-out screen colors still keep their hue).
+     * Samples individual pixels in the center patch and uses color voting instead of averaging
+     * the whole patch. This helps a small marker remain detectable when its edges mix with the
+     * surrounding camera image.
      */
     private void analyzeFrame(ImageProxy image) {
         try {
@@ -522,48 +521,101 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
                     int vRow = planes[2].getRowStride(), vPix = planes[2].getPixelStride();
                     int w = image.getWidth();
                     int h = image.getHeight();
-                    final int patch = 48, step = 3;
-                    int x0 = Math.max(0, w / 2 - patch / 2);
-                    int y0 = Math.max(0, h / 2 - patch / 2);
+                    int x0 = Math.max(0, w / 2 - 12);
+                    int y0 = Math.max(0, h / 2 - 12);
 
-                    int[] votes = colorVotes;
-                    java.util.Arrays.fill(votes, 0);
-                    int sumY = 0, n = 0;
-                    for (int y = 0; y < patch; y += step) {
+                    for (int i = 0; i < colorVoteCounts.length; i++) colorVoteCounts[i] = 0;
+
+                    int sumY = 0;
+                    int samples = 0;
+                    for (int y = 0; y < 24; y += 2) {
                         int py = y0 + y;
-                        if (py >= h) break;
                         int uy = py >> 1;
-                        for (int x = 0; x < patch; x += step) {
+                        for (int x = 0; x < 24; x += 2) {
                             int px = x0 + x;
-                            if (px >= w) break;
                             int ux = px >> 1;
                             int yi = py * yRow + px * yPix;
                             int ui = uy * uRow + ux * uPix;
                             int vi = uy * vRow + ux * vPix;
-                            if (yi >= 0 && yi < yBuf.limit()
-                                    && ui >= 0 && ui < uBuf.limit()
-                                    && vi >= 0 && vi < vBuf.limit()) {
-                                int yy = yBuf.get(yi) & 0xFF;
-                                int uu = (uBuf.get(ui) & 0xFF) - 128;
-                                int vv = (vBuf.get(vi) & 0xFF) - 128;
-                                int r = clamp255(yy + ((359 * vv) >> 8));
-                                int g = clamp255(yy - ((88 * uu + 183 * vv) >> 8));
-                                int b = clamp255(yy + ((454 * uu) >> 8));
-                                votes[classifyTargetColor(r, g, b)]++;
-                                sumY += yy;
-                                n++;
+                            if (yi < 0 || yi >= yBuf.limit()
+                                    || ui < 0 || ui >= uBuf.limit()
+                                    || vi < 0 || vi >= vBuf.limit()) {
+                                continue;
+                            }
+
+                            int yy = yBuf.get(yi) & 0xFF;
+                            int uu = (uBuf.get(ui) & 0xFF) - 128;
+                            int vv = (vBuf.get(vi) & 0xFF) - 128;
+                            sumY += yy;
+                            samples++;
+
+                            int r = yy + ((359 * vv) >> 8);
+                            int g = yy - ((88 * uu + 183 * vv) >> 8);
+                            int b = yy + ((454 * uu) >> 8);
+                            r = r < 0 ? 0 : (r > 255 ? 255 : r);
+                            g = g < 0 ? 0 : (g > 255 ? 255 : g);
+                            b = b < 0 ? 0 : (b > 255 ? 255 : b);
+
+                            int color = classifyTargetColor(r, g, b);
+                            if (color > LanRoomManager.COLOR_NONE
+                                    && color < colorVoteCounts.length) {
+                                colorVoteCounts[color]++;
                             }
                         }
                     }
-                    if (n > 0) {
-                        cameraLuma = sumY / n;
-                        int best = LanRoomManager.COLOR_NONE, bestVotes = 0;
-                        for (int c = 1; c < votes.length; c++) {
-                            if (votes[c] > bestVotes) { best = c; bestVotes = votes[c]; }
+
+                    if (samples > 0) {
+                        cameraLuma = sumY / samples;
+
+                        int bestColor = LanRoomManager.COLOR_NONE;
+                        int bestVotes = 0;
+                        int secondVotes = 0;
+                        for (int color = 1; color < colorVoteCounts.length; color++) {
+                            int votes = colorVoteCounts[color];
+                            if (votes > bestVotes) {
+                                secondVotes = bestVotes;
+                                bestVotes = votes;
+                                bestColor = color;
+                            } else if (votes > secondVotes) {
+                                secondVotes = votes;
+                            }
                         }
-                        if (best != LanRoomManager.COLOR_NONE && bestVotes * 100 >= n * 20) {
-                            detectedTargetColor = best;
-                            lockHoldUntilMs = System.nanoTime() / 1000000L + LOCK_HOLD_MS;
+
+                        // Require a clear majority so scenery and mixed edges do not create locks.
+                        boolean confident = bestVotes >= 22
+                                && bestVotes >= samples * 0.20f
+                                && bestVotes >= secondVotes * 1.50f;
+                        int candidate = confident ? bestColor : LanRoomManager.COLOR_NONE;
+
+                        // Keep a valid lock briefly through camera motion, but do not switch
+                        // directly to a different color until that color is stable for 3 samples.
+                        if (candidate == LanRoomManager.COLOR_NONE) {
+                            candidateTargetColor = LanRoomManager.COLOR_NONE;
+                            candidateColorFrames = 0;
+                            if (detectedTargetColor != LanRoomManager.COLOR_NONE) {
+                                targetMissFrames++;
+                                if (targetMissFrames >= 3) {
+                                    detectedTargetColor = LanRoomManager.COLOR_NONE;
+                                    targetMissFrames = 0;
+                                }
+                            } else {
+                                targetMissFrames = 0;
+                            }
+                        } else if (candidate == detectedTargetColor) {
+                            candidateTargetColor = candidate;
+                            candidateColorFrames = 0;
+                            targetMissFrames = 0;
+                        } else if (candidate == candidateTargetColor) {
+                            candidateColorFrames++;
+                            targetMissFrames = 0;
+                            if (candidateColorFrames >= 3) {
+                                detectedTargetColor = candidate;
+                                candidateColorFrames = 0;
+                            }
+                        } else {
+                            candidateTargetColor = candidate;
+                            candidateColorFrames = 1;
+                            targetMissFrames = 0;
                         }
                     }
                 }
@@ -574,28 +626,37 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
         }
     }
 
-    /**
-     * Classifies one pixel by hue (HSV). Needs some saturation (>= 35%) and brightness (>= ~27%),
-     * so white/gray/dark pixels never vote. Order does not matter because the hue ranges do not
-     * overlap (the old RGB rules classified pure yellow as RED).
-     */
-    static int classifyTargetColor(int r, int g, int b) {
+    /** Converts one RGB pixel to the app's eight marker-color IDs without allocating an HSV array. */
+    private static int classifyTargetColor(int r, int g, int b) {
         int max = Math.max(r, Math.max(g, b));
         int min = Math.min(r, Math.min(g, b));
-        int d = max - min;
-        if (max < 70 || d * 100 < max * 35) return LanRoomManager.COLOR_NONE;
+        int delta = max - min;
+        if (max < 56 || max == 0 || delta / (float) max < 0.30f) {
+            return LanRoomManager.COLOR_NONE;
+        }
 
         float hue;
-        if (max == r)      hue = 60f * (((g - b) / (float) d) % 6f);
-        else if (max == g) hue = 60f * (((b - r) / (float) d) + 2f);
-        else               hue = 60f * (((r - g) / (float) d) + 4f);
+        if (delta == 0) {
+            hue = 0f;
+        } else if (max == r) {
+            hue = 60f * (((g - b) / (float) delta) % 6f);
+        } else if (max == g) {
+            hue = 60f * (((b - r) / (float) delta) + 2f);
+        } else {
+            hue = 60f * (((r - g) / (float) delta) + 4f);
+        }
         if (hue < 0f) hue += 360f;
 
-        if (hue < 18f || hue >= 335f) return LanRoomManager.COLOR_RED;
-        if (hue >= 38f && hue < 72f)  return LanRoomManager.COLOR_YELLOW;
-        if (hue >= 78f && hue < 165f) return LanRoomManager.COLOR_GREEN;
-        if (hue >= 165f && hue < 212f) return LanRoomManager.COLOR_CYAN;
-        return LanRoomManager.COLOR_NONE;
+        // Boundaries are tuned around the app's actual marker colors:
+        // red, orange, yellow, green, cyan, blue, purple and pink.
+        if (hue < 10f || hue >= 345f) return LanRoomManager.COLOR_RED;
+        if (hue < 40f) return LanRoomManager.COLOR_ORANGE;
+        if (hue < 68f) return LanRoomManager.COLOR_YELLOW;
+        if (hue < 165f) return LanRoomManager.COLOR_GREEN;
+        if (hue < 202f) return LanRoomManager.COLOR_CYAN;
+        if (hue < 250f) return LanRoomManager.COLOR_BLUE;
+        if (hue < 310f) return LanRoomManager.COLOR_PURPLE;
+        return LanRoomManager.COLOR_PINK;
     }
 
     public int getCameraLuma() {
@@ -799,6 +860,8 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
         recycle(slideBmp);
         recycle(flashBmp);
         gunBmp = magBmp = slideBmp = flashBmp = null;
+        if (vx9Animator != null) vx9Animator.release();
+        vx9Animator = null;
     }
 
     private static void recycle(Bitmap b) {
@@ -841,11 +904,11 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
         flashBmp = scaleOrFallback(rawFlash, Math.round(flW), Math.round(flW * flAsp), 3);
 
         fireR = 0.115f * h;
-        fireCx = w * 0.915f;
-        fireCy = h * 0.70f;
+        fireCx = w * 0.922f;
+        fireCy = h * 0.78f;
         reloadR = 0.088f * h;
-        reloadCx = w * 0.085f;
-        reloadCy = h * 0.74f;
+        reloadCx = w * 0.078f;
+        reloadCy = h * 0.80f;
 
         magZoneLocal.set(MAGZONE_L * gw, MAGZONE_T * gh, MAGZONE_R * gw, MAGZONE_B * gh);
         baseGunMatrix.reset();
@@ -858,6 +921,8 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
                 new int[]{0x00FF1010, 0x00FF1010, 0xDDFF1010}, new float[]{0f, 0.45f, 1f},
                 Shader.TileMode.CLAMP));
 
+        vx9Animator = new VX9SpriteAnimator(res, pkg);
+        if (vx9Animator.isAvailable()) vx9Animator.play("equip");
         assetsReady = true;
     }
 
@@ -1098,12 +1163,14 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
     //  Game logic
     // =====================================================================================
     private void resetGame() {
-        score = 0;
+        score = remoteScore;
+        pendingHp = -1f;
         playerHp = PLAYER_MAX_HP;
         pendingRemoteDamage = 0f;
         pendingHitFx = false;
         ammo = MAG_SIZE;
         gunState = GunState.IDLE;
+        if (vx9Animator != null && vx9Animator.isReady()) vx9Animator.play("idle");
         stateT = 0f;
         manualReload = false;
         fireCooldown = 0f;
@@ -1118,7 +1185,7 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
         gameOver = false;
         gameOverT = 0f;
         shakeMag = 0f;
-        scoreText = "SCORE 0";
+        scoreText = "SCORE " + score;
         for (int i = 0; i < MAX_PARTICLES; i++) plife[i] = 0f;
         for (int i = 0; i < MAX_TRACERS; i++) tlife[i] = 0f;
         for (int i = 0; i < MAX_MARKERS; i++) mklife[i] = 0f;
@@ -1151,6 +1218,13 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
         parY = clamp(parY, -lim, lim);
         swayX = -parX * 0.35f;
         swayY = -parY * 0.35f + (float) Math.sin(time * 1.7f) * 2f * density;
+
+        float hostHp = pendingHp;
+        if (hostHp >= 0f) {
+            pendingHp = -1f;
+            if (hostHp < playerHp) applyDamageInternal(playerHp - hostHp);
+            else playerHp = hostHp;
+        }
 
         float remoteDmg = pendingRemoteDamage;
         if (remoteDmg > 0f) {
@@ -1188,6 +1262,7 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
         }
 
         updateGun(dt);
+        if (vx9Animator != null) vx9Animator.update(dt);
         updateEffects(dt);
     }
 
@@ -1266,6 +1341,7 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
                     vibrate(18);
                     addShake(3f * density);
                     gunState = GunState.SLIDE_RACK;
+                    if (vx9Animator != null) vx9Animator.play("rack");
                     stateT = 0f;
                     if (sfxEnabled && sound != null) sound.play(SoundManager.SLIDE);
                 }
@@ -1289,6 +1365,7 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
     }
 
     private void beginEject(boolean manual) {
+        if (vx9Animator != null) vx9Animator.play("reload");
         gunState = GunState.MAG_OUT;
         stateT = 0f;
         manualReload = manual;
@@ -1320,6 +1397,7 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
             triggerReleased = false;
         } else if (triggerReleased) {
             if (sfxEnabled && sound != null) sound.play(SoundManager.EMPTY);
+            if (vx9Animator != null) vx9Animator.play("empty");
             vibrate(8);
             fireCooldown = 0.25f;
             triggerReleased = false;
@@ -1329,6 +1407,7 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
 
     private void shoot() {
         ammo--;
+        if (vx9Animator != null) vx9Animator.play(ammo <= 0 ? "empty" : "fire");
         gunState = GunState.FIRING;
         stateT = 0f;
         fireCooldown = FIRE_INTERVAL;
@@ -1350,7 +1429,7 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
         float aimY = cy + (rnd.nextFloat() * 2f - 1f) * 1.5f * density;
         addTracer(muzzleX, muzzleY, aimX, aimY);
 
-        int lockColor = lockedColor();
+        int lockColor = detectedTargetColor;
         ShotListener listener = shotListener;
         if (listener != null) {
             listener.onShotFired(aimX / Math.max(1f, sw), aimY / Math.max(1f, sh), ammo, lockColor);
@@ -1579,6 +1658,10 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
     }
 
     private void drawGun(Canvas c) {
+        if (vx9Animator != null && vx9Animator.isReady()) {
+            vx9Animator.draw(c, sw, sh, bmpPaint, swayX, swayY, recoil, gw);
+            return;
+        }
         buildGunMatrix();
         c.save();
         c.concat(gunMatrix);
@@ -1626,110 +1709,233 @@ public class LaserGameView extends SurfaceView implements SurfaceHolder.Callback
     private void drawHud(Canvas c) {
         float u = sh / 1080f;
 
-        int detColor = lockedColor();
+        int detColor = detectedTargetColor;
         boolean enemyLocked = detColor > 0 && ((enemyColorMask & (1 << detColor)) != 0);
-        int ccol = enemyLocked ? 0xFFFF3B30 : 0xFF00E5FF;
+        int ccol = enemyLocked ? 0xFFFF4D57 : 0xFF1AD1E5;
 
-        float r1 = 0.024f * sh * (flashHitMarkT > 0f ? 1.25f : 1f);
+        // ---------------------------------------------------------------------
+        //  Center minimalist tactical crosshair (+) matching wireframe 20666.jpg
+        // ---------------------------------------------------------------------
+        float arm = 0.028f * sh * (flashHitMarkT > 0f ? 1.25f : 1f);
+        float gap = 0.008f * sh;
         stroke.setColor(ccol);
-        stroke.setStrokeWidth(2.5f * density);
-        c.drawCircle(cx, cy, r1, stroke);
-        float t0 = r1 * 0.55f, t1 = r1 * 1.6f;
-        c.drawLine(cx - t1, cy, cx - t0, cy, stroke);
-        c.drawLine(cx + t0, cy, cx + t1, cy, stroke);
-        c.drawLine(cx, cy - t1, cx, cy - t0, stroke);
-        c.drawLine(cx, cy + t0, cx, cy + t1, stroke);
-        fill.setColor(ccol);
-        c.drawCircle(cx, cy, 2.5f * density, fill);
+        stroke.setStrokeWidth(2.6f * density);
+        c.drawLine(cx - arm, cy, cx - gap, cy, stroke);
+        c.drawLine(cx + gap, cy, cx + arm, cy, stroke);
+        c.drawLine(cx, cy - arm, cx, cy - gap, stroke);
+        c.drawLine(cx, cy + gap, cx, cy + arm, stroke);
+        fill.setColor(enemyLocked ? 0xFFFF4D57 : 0xFFFFFFFF);
+        c.drawCircle(cx, cy, 2.2f * density, fill);
 
-        text.setShadowLayer(4f * density, 0f, 1.5f * density, 0xCC000000);
+        // Subtle outer lock brackets when locked onto an enemy marker
+        if (enemyLocked) {
+            float br = arm * 1.45f;
+            float bl = br * 0.35f;
+            stroke.setStrokeWidth(2.2f * density);
+            c.drawLine(cx - br, cy - br, cx - br + bl, cy - br, stroke);
+            c.drawLine(cx - br, cy - br, cx - br, cy - br + bl, stroke);
+            c.drawLine(cx + br, cy - br, cx + br - bl, cy - br, stroke);
+            c.drawLine(cx + br, cy - br, cx + br, cy - br + bl, stroke);
+            c.drawLine(cx - br, cy + br, cx - br + bl, cy + br, stroke);
+            c.drawLine(cx - br, cy + br, cx - br, cy + br - bl, stroke);
+            c.drawLine(cx + br, cy + br, cx + br - bl, cy + br, stroke);
+            c.drawLine(cx + br, cy + br, cx + br, cy + br - bl, stroke);
+        }
 
-        float bx = 0.03f * sw, by = 0.05f * sh, bw = 0.22f * sw, bh = 0.03f * sh;
+        text.setShadowLayer(3f * density, 0f, 1.5f * density, 0xCC000000);
+
+        // ---------------------------------------------------------------------
+        //  Top-Left: HEALTH bar with label underneath (wireframe 20666.jpg)
+        // ---------------------------------------------------------------------
+        float topY = 0.036f * sh;
+        float barH = 0.036f * sh;
+        float hpX = 0.028f * sw;
+        float hpW = 0.25f * sw;
+
+        fill.setColor(0xC80C121A);
+        c.drawRoundRect(hpX, topY, hpX + hpW, topY + barH, 6f * density, 6f * density, fill);
+        stroke.setColor(0xFF3A4B61);
+        stroke.setStrokeWidth(1.5f * density);
+        c.drawRoundRect(hpX, topY, hpX + hpW, topY + barH, 6f * density, 6f * density, stroke);
+
+        float hpF = clamp(playerHp / PLAYER_MAX_HP, 0f, 1f);
+        float pad = 3f * density;
+        if (hpF > 0f) {
+            fill.setColor(hpF > 0.35f ? 0xFF2CD97B : 0xFFFF4D57);
+            c.drawRoundRect(hpX + pad, topY + pad,
+                    hpX + pad + (hpW - pad * 2f) * hpF, topY + barH - pad,
+                    4f * density, 4f * density, fill);
+        }
         text.setTextAlign(Paint.Align.LEFT);
-        text.setTextSize(30f * u);
-        text.setColor(0xFFFFFFFF);
-        c.drawText("HP", bx, by - 6f * density, text);
-        fill.setColor(0x88000000);
-        c.drawRoundRect(bx - 3, by - 3, bx + bw + 3, by + bh + 3, 8f, 8f, fill);
-        float hpF = playerHp / PLAYER_MAX_HP;
-        fill.setColor(hpF > 0.35f ? 0xFF00E5FF : 0xFFFF3B30);
-        if (hpF > 0f) c.drawRoundRect(bx, by, bx + bw * hpF, by + bh, 6f, 6f, fill);
+        text.setTextSize(24f * u);
+        text.setColor(0xFFECF2F8);
+        c.drawText("HEALTH", hpX, topY + barH + 28f * u, text);
+
+        text.setTextAlign(Paint.Align.RIGHT);
+        text.setTextSize(22f * u);
+        text.setColor(gunState == GunState.EMPTY ? 0xFFFF4D57 : 0xFF94A5BA);
+        c.drawText(Math.round(playerHp) + " · " + stateLabel(), hpX + hpW, topY + barH + 28f * u, text);
+
+        // ---------------------------------------------------------------------
+        //  Top-Center: Scoring panel (wireframe 20666.jpg)
+        // ---------------------------------------------------------------------
+        float scW = 0.16f * sw;
+        float scX = sw * 0.5f - scW * 0.5f;
+        fill.setColor(0xC80C121A);
+        c.drawRoundRect(scX, topY, scX + scW, topY + barH + 22f * u, 6f * density, 6f * density, fill);
+        stroke.setColor(0xFF35475E);
+        stroke.setStrokeWidth(1.2f * density);
+        c.drawRoundRect(scX, topY, scX + scW, topY + barH + 22f * u, 6f * density, 6f * density, stroke);
+
+        text.setTextAlign(Paint.Align.CENTER);
+        text.setTextSize(26f * u);
+        text.setColor(0xFFECF2F8);
+        c.drawText(scoreText, sw * 0.5f, topY + 28f * u, text);
 
         String rt = roomHudText;
         if (!rt.isEmpty()) {
-            text.setTextAlign(Paint.Align.CENTER);
-            text.setTextSize(30f * u);
-            text.setColor(0xFF00E5FF);
-            c.drawText(rt, sw * 0.5f, 0.072f * sh, text);
+            text.setTextSize(17f * u);
+            text.setColor(0xFF1AD1E5);
+            c.drawText(rt, sw * 0.5f, topY + 50f * u, text);
         }
 
-        if (detColor > 0 && detColor < TARGET_LABELS.length) {
-            text.setTextAlign(Paint.Align.CENTER);
-            text.setTextSize(24f * u);
-            text.setColor(enemyLocked ? 0xFFFF3B30 : 0xCCFFFFFF);
-            c.drawText(TARGET_LABELS[detColor], sw * 0.5f, cy + r1 + 34f * u, text);
+        // ---------------------------------------------------------------------
+        //  Top-Right: AMMO bar (leaves space for 42dp hamburger menu icon)
+        // ---------------------------------------------------------------------
+        float menuReserve = Math.max(66f * density, 0.085f * sw);
+        float amW = 0.25f * sw;
+        float amX = sw - menuReserve - amW;
+
+        fill.setColor(0xC80C121A);
+        c.drawRoundRect(amX, topY, amX + amW, topY + barH, 6f * density, 6f * density, fill);
+        stroke.setColor(0xFF3A4B61);
+        stroke.setStrokeWidth(1.5f * density);
+        c.drawRoundRect(amX, topY, amX + amW, topY + barH, 6f * density, 6f * density, stroke);
+
+        float innerW = amW - pad * 2f;
+        float segGap = 2f * density;
+        float segW = (innerW - segGap * (MAG_SIZE - 1)) / MAG_SIZE;
+        for (int i = 0; i < MAG_SIZE; i++) {
+            fill.setColor(i < ammo ? (ammo <= 4 ? 0xFFFF4D57 : 0xFF1AD1E5) : 0x26FFFFFF);
+            float sx = amX + pad + i * (segW + segGap);
+            c.drawRect(sx, topY + pad, sx + segW, topY + barH - pad, fill);
         }
+        text.setTextAlign(Paint.Align.LEFT);
+        text.setTextSize(24f * u);
+        text.setColor(0xFFECF2F8);
+        c.drawText("AMMO", amX, topY + barH + 28f * u, text);
 
         text.setTextAlign(Paint.Align.RIGHT);
-        text.setTextSize(38f * u);
-        text.setColor(0xFFFFFFFF);
-        c.drawText(scoreText, sw * 0.97f, 0.075f * sh, text);
+        text.setTextSize(22f * u);
+        text.setColor(ammo <= 4 ? 0xFFFF4D57 : 0xFF1AD1E5);
+        c.drawText(ammoText[ammo], amX + amW, topY + barH + 28f * u, text);
 
-        float pipW = 0.011f * sw, pipH = 0.03f * sh, gap = 0.004f * sw;
-        float total = MAG_SIZE * (pipW + gap) - gap;
-        float px0 = sw * 0.97f - total;
-        float py0 = 0.095f * sh;
-        for (int i = 0; i < MAG_SIZE; i++) {
-            fill.setColor(i < ammo ? 0xFF00E5FF : 0x44FFFFFF);
-            float x = px0 + i * (pipW + gap);
-            c.drawRect(x, py0, x + pipW, py0 + pipH, fill);
+        // ---------------------------------------------------------------------
+        //  Target lock readout beneath crosshair
+        // ---------------------------------------------------------------------
+        if (detColor > 0 && detColor <= LanRoomManager.COLOR_PINK) {
+            text.setTextAlign(Paint.Align.CENTER);
+            text.setTextSize(22f * u);
+            text.setColor(enemyLocked ? 0xFFFF6B70 : 0xFF8BE9FF);
+            c.drawText("LOCK: " + LanRoomManager.colorName(detColor),
+                    sw * 0.5f, cy + arm + 32f * u, text);
+
+            String[] names = targetNamesByColor;
+            int[] teams = targetTeamsByColor;
+            int[] targetHp = targetHpByColor;
+            String targetName = detColor < names.length ? names[detColor] : null;
+            int targetTeam = detColor < teams.length ? teams[detColor] : 0;
+            if (targetName != null && !targetName.isEmpty()) {
+                String teamLabel = targetTeam == LanRoomManager.TEAM_B ? "TEAM B" : "TEAM A";
+                int hp = detColor < targetHp.length ? Math.max(0, Math.min(100, targetHp[detColor])) : 0;
+                String playerLabel = targetName + "  ·  " + teamLabel + "  ·  " + hp + " HP";
+                text.setTextSize(22f * u);
+                float labelWidth = Math.min(sw * 0.80f, text.measureText(playerLabel) + 28f * density);
+                float labelY = cy + arm + 44f * u;
+                float labelH = 46f * u;
+                float left = sw * 0.5f - labelWidth * 0.5f;
+                fill.setColor(0xE60E151E);
+                c.drawRoundRect(left, labelY, left + labelWidth, labelY + labelH,
+                        8f * density, 8f * density, fill);
+                stroke.setColor(enemyLocked ? 0xFFFF4D57 : 0xFF2496A6);
+                stroke.setStrokeWidth(1.2f * density);
+                c.drawRoundRect(left, labelY, left + labelWidth, labelY + labelH,
+                        8f * density, 8f * density, stroke);
+                text.setColor(enemyLocked ? 0xFFFF8A8F : 0xFFECF2F8);
+                c.drawText(playerLabel, sw * 0.5f, labelY + 23f * u, text);
+
+                float barLeft = left + 12f * density;
+                float barRight = left + labelWidth - 12f * density;
+                float barTop = labelY + 31f * u;
+                float barBottom = labelY + 38f * u;
+                fill.setColor(0x66000000);
+                c.drawRoundRect(barLeft, barTop, barRight, barBottom, 4f * density, 4f * density, fill);
+                if (hp > 0) {
+                    fill.setColor(hp > 35 ? 0xFF2CD97B : 0xFFFF4D57);
+                    c.drawRoundRect(barLeft, barTop, barLeft + (barRight - barLeft) * (hp / 100f),
+                            barBottom, 4f * density, 4f * density, fill);
+                }
+            }
         }
-        text.setTextSize(30f * u);
-        text.setColor(ammo <= 4 ? 0xFFFF3B30 : 0xFFFFFFFF);
-        c.drawText(ammoText[ammo], sw * 0.97f, py0 + pipH + 34f * u, text);
 
-        text.setTextAlign(Paint.Align.LEFT);
-        text.setTextSize(26f * u);
-        text.setColor(gunState == GunState.EMPTY ? 0xFFFF3B30 : 0xDDFFFFFF);
-        c.drawText(stateLabel(), bx, by + bh + 36f * u, text);
-
-        fill.setColor(fireHeld ? 0x99FF3B30 : 0x55FF3B30);
-        c.drawCircle(fireCx, fireCy, fireR, fill);
-        stroke.setColor(0xFFFF6B60);
-        stroke.setStrokeWidth(4f * density);
-        c.drawCircle(fireCx, fireCy, fireR, stroke);
-        text.setTextAlign(Paint.Align.CENTER);
-        text.setTextSize(34f * u);
-        text.setColor(0xFFFFFFFF);
-        c.drawText("FIRE", fireCx, fireCy + 12f * u, text);
-
+        // ---------------------------------------------------------------------
+        //  Bottom-Left: Circular RELOAD button (wireframe 20666.jpg)
+        // ---------------------------------------------------------------------
         boolean pulse = gunState == GunState.EMPTY && ((int) (time * 4f) & 1) == 0;
-        fill.setColor(pulse ? 0xAA00E5FF : 0x5500E5FF);
+        fill.setColor(pulse ? 0xAA1AD1E5 : 0x6E0C121A);
         c.drawCircle(reloadCx, reloadCy, reloadR, fill);
-        stroke.setColor(0xFF66F0FF);
-        stroke.setStrokeWidth(3.5f * density);
+        stroke.setColor(pulse ? 0xFFFFFFFF : 0xFF1AD1E5);
+        stroke.setStrokeWidth(3f * density);
         c.drawCircle(reloadCx, reloadCy, reloadR, stroke);
-        text.setTextSize(24f * u);
-        c.drawText("RELOAD", reloadCx, reloadCy + 9f * u, text);
 
+        // Minimalist geometric reload arc inside circle
+        float ar = reloadR * 0.30f;
+        stroke.setStrokeWidth(2.4f * density);
+        stroke.setColor(0xFFECF2F8);
+        c.drawArc(reloadCx - ar, reloadCy - ar - 10f * u,
+                reloadCx + ar, reloadCy + ar - 10f * u, -40f, 290f, false, stroke);
+
+        text.setTextAlign(Paint.Align.CENTER);
+        text.setTextSize(20f * u);
+        text.setColor(0xFFECF2F8);
+        c.drawText("RELOAD", reloadCx, reloadCy + 28f * u, text);
+
+        // ---------------------------------------------------------------------
+        //  Bottom-Right: Circular FIRE button (wireframe 20666.jpg)
+        // ---------------------------------------------------------------------
+        fill.setColor(fireHeld ? 0xCCFF4D57 : 0x6A0C121A);
+        c.drawCircle(fireCx, fireCy, fireR, fill);
+        stroke.setColor(fireHeld ? 0xFFFFFFFF : 0xFFFF4D57);
+        stroke.setStrokeWidth(3.5f * density);
+        c.drawCircle(fireCx, fireCy, fireR, stroke);
+        stroke.setColor(0x66FF4D57);
+        stroke.setStrokeWidth(1.5f * density);
+        c.drawCircle(fireCx, fireCy, fireR * 0.80f, stroke);
+
+        text.setTextAlign(Paint.Align.CENTER);
+        text.setTextSize(30f * u);
+        text.setColor(0xFFFFFFFF);
+        c.drawText("FIRE", fireCx, fireCy + 10f * u, text);
+
+        // Low-ammo / reload guidance prompt
         if (gunState == GunState.EMPTY && !gameOver) {
-            text.setTextSize(40f * u);
-            text.setColor(((int) (time * 3f) & 1) == 0 ? 0xFFFF3B30 : 0xFFFFFFFF);
+            text.setTextSize(36f * u);
+            text.setColor(((int) (time * 3f) & 1) == 0 ? 0xFFFF4D57 : 0xFFFFFFFF);
             c.drawText("RELOAD!", sw * 0.5f, sh * 0.62f, text);
-            text.setTextSize(24f * u);
-            text.setColor(0xCCFFFFFF);
-            c.drawText("tap RELOAD or swipe the magazine", sw * 0.5f, sh * 0.62f + 36f * u, text);
+            text.setTextSize(22f * u);
+            text.setColor(0xCCECF2F8);
+            c.drawText("tap RELOAD or swipe the magazine", sw * 0.5f, sh * 0.62f + 32f * u, text);
         } else if (gunState == GunState.MAG_OUT && manualReload && stateT > 0.62f) {
-            text.setTextSize(28f * u);
-            text.setColor(0xFFFFFFFF);
+            text.setTextSize(26f * u);
+            text.setColor(0xFFECF2F8);
             c.drawText("swipe UP on the grip to insert a fresh cell", sw * 0.5f, sh * 0.62f, text);
         }
 
         String cs = cameraStatus;
         if (!cs.isEmpty()) {
             text.setTextAlign(Paint.Align.CENTER);
-            text.setTextSize(28f * u);
-            text.setColor(0xFFFFB020);
+            text.setTextSize(24f * u);
+            text.setColor(0xFFF5A623);
             c.drawText(cs, sw * 0.5f, sh * 0.95f, text);
         }
 

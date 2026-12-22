@@ -25,6 +25,9 @@ import java.util.Random;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Lightweight zero-dependency local Wi-Fi / hotspot multiplayer room manager.
@@ -36,8 +39,13 @@ import java.util.concurrent.Executors;
  * Line-based protocol:
  *   Client -> Host: JOIN|name
  *                   SHOT|targetColorId
- *                   RESET
- *   Host -> All:    WELCOME|playerId|roomCode|colorId
+ *                   PROFILE|colorId|teamId
+ *                   PING (both directions, every 2s)
+ *   Host -> All:    RULES|seconds|bestOf|winsA|winsB|leftScoreA|leftScoreB|colorMatch
+ *                   ROUNDEND|winner|winsA|winsB
+ *                   END|winner (0 = draw)
+ *                   IN_MATCH (join refused)
+ *    WELCOME|playerId|roomCode|colorId
  *                   ROSTER|id,name,colorId,hp,score;...
  *                   START
  *                   DMG|targetId|amount|shooterId|newHp
@@ -50,9 +58,13 @@ public final class LanRoomManager {
 
     public static final int TCP_PORT = 45455;
     public static final int UDP_PORT = 45454;
-    public static final int MAX_PLAYERS = 4; // one unique badge color per player (4 colors exist)
+    public static final int MAX_PLAYERS = 6;
     public static final int MAX_HP = 100;
     public static final int SHOT_DAMAGE = 25;
+
+    public static final long COUNTDOWN_MS = 3100L;
+    private static final long INTERMISSION_MS = 4000L;
+    private static final int TIMEOUT_MS = 10000;
 
     // Color IDs shared with LaserGameView YUV target detector
     public static final int COLOR_NONE = 0;
@@ -60,23 +72,39 @@ public final class LanRoomManager {
     public static final int COLOR_GREEN = 2;
     public static final int COLOR_CYAN = 3;
     public static final int COLOR_YELLOW = 4;
+    public static final int COLOR_BLUE = 5;
+    public static final int COLOR_PURPLE = 6;
+    public static final int COLOR_ORANGE = 7;
+    public static final int COLOR_PINK = 8;
+
+    public static final int TEAM_A = 1;
+    public static final int TEAM_B = 2;
 
     private static final String CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ";
-    private static final int[] COLOR_CYCLE = { COLOR_CYAN, COLOR_RED, COLOR_GREEN, COLOR_YELLOW };
+    private static final int[] COLOR_CYCLE = { COLOR_CYAN, COLOR_RED, COLOR_GREEN, COLOR_YELLOW,
+            COLOR_BLUE, COLOR_PURPLE, COLOR_ORANGE, COLOR_PINK };
 
     public static final class PlayerInfo {
         public final int id;
         public final String name;
-        public int colorId; // mutable: players can change color in the lobby
+        public final int colorId;
+        public final int teamId;
         public int hp;
         public int score;
+        public int hits;
 
-        public PlayerInfo(int id, String name, int colorId, int hp, int score) {
+        public PlayerInfo(int id, String name, int colorId, int teamId, int hp, int score) {
+            this(id, name, colorId, teamId, hp, score, 0);
+        }
+
+        public PlayerInfo(int id, String name, int colorId, int teamId, int hp, int score, int hits) {
             this.id = id;
             this.name = name;
             this.colorId = colorId;
+            this.teamId = teamId;
             this.hp = hp;
             this.score = score;
+            this.hits = hits;
         }
     }
 
@@ -86,7 +114,9 @@ public final class LanRoomManager {
         void onMatchStarted();
         void onDamageTaken(int amount, int newHp);
         void onShotResult(boolean hit, boolean killed, int myScore);
+        void onMatchEnded(int winningTeamId);
         void onMatchReset();
+        void onRoundEnded(int winningTeamId, int winsA, int winsB);
         void onDisconnected(String reason);
     }
 
@@ -100,7 +130,11 @@ public final class LanRoomManager {
     private volatile String roomCode = "";
     private volatile int localPlayerId = -1;
     private volatile int localColorId = COLOR_NONE;
+    private volatile int preferredColorId = COLOR_CYAN;
+    private volatile int preferredTeamId = TEAM_A;
+    private volatile int localTeamId = TEAM_A;
     private volatile int localScore = 0;
+    private volatile boolean matchFinished = false;
     private volatile String localIp = "";
     private volatile int shotDamage = SHOT_DAMAGE;
     private volatile boolean requireColorMatch = true;
@@ -114,20 +148,28 @@ public final class LanRoomManager {
     private final List<PlayerInfo> hostPlayers = new ArrayList<>();
     private int nextId = 2;
 
+    // Match state (host is authoritative; clients mirror it for the HUD)
+    private final ScheduledExecutorService ticker = Executors.newSingleThreadScheduledExecutor();
+    private volatile int generation = 0;
+    private volatile int ruleSeconds = 0, ruleBestOf = 0, winsA = 0, winsB = 0, leftA = 0, leftB = 0;
+    private volatile boolean matchRunning = false, roundActive = false, teamMatch = false;
+    private volatile long liveAt = 0L, endsAt = 0L;
+    private int pingTick = 0;
+
     // Client state
+    private ExecutorService clientSender;
     private Socket clientSocket;
     private BufferedWriter clientOut;
     private Thread clientReadThread;
     private Thread discoverThread;
     private final List<PlayerInfo> cachedPlayers = new ArrayList<>();
-    private volatile boolean matchRunning = false;
-    private volatile ExecutorService clientSendExec;
 
     private final class ClientSession {
         final int id;
         final Socket socket;
         final BufferedWriter out;
         volatile boolean alive = true;
+        private final ExecutorService sender = Executors.newSingleThreadExecutor();
 
         ClientSession(int id, Socket socket, BufferedWriter out) {
             this.id = id;
@@ -135,38 +177,31 @@ public final class LanRoomManager {
             this.out = out;
         }
 
-        // One single-thread queue per client so messages arrive in the order they were sent
-        // (WELCOME -> ROSTER -> START -> DMG ...). The shared cached pool could reorder them.
-        private final ExecutorService sendQueue = Executors.newSingleThreadExecutor();
-
         void send(String line) {
             if (!alive) return;
-            try {
-                sendQueue.execute(() -> {
-                    try {
-                        synchronized (out) {
-                            out.write(line);
-                            out.write('\n');
-                            out.flush();
-                        }
-                    } catch (IOException e) {
-                        close();
+            try { sender.execute(() -> {
+                try {
+                    synchronized (out) {
+                        out.write(line);
+                        out.write('\n');
+                        out.flush();
                     }
-                });
-            } catch (RuntimeException ignored) {
-                // queue already shut down
-            }
+                } catch (IOException e) {
+                    close();
+                }
+            }); } catch (RejectedExecutionException ignored) {}
         }
 
         void close() {
             alive = false;
-            sendQueue.shutdown();
+            sender.shutdown();
             try { socket.close(); } catch (IOException ignored) {}
         }
     }
 
     public LanRoomManager(Listener listener) {
         this.listener = listener;
+        ticker.scheduleWithFixedDelay(this::tick, 200L, 200L, TimeUnit.MILLISECONDS);
     }
 
     public static String colorName(int colorId) {
@@ -175,6 +210,10 @@ public final class LanRoomManager {
             case COLOR_GREEN:  return "GREEN";
             case COLOR_CYAN:   return "CYAN";
             case COLOR_YELLOW: return "YELLOW";
+            case COLOR_BLUE:   return "BLUE";
+            case COLOR_PURPLE: return "PURPLE";
+            case COLOR_ORANGE: return "ORANGE";
+            case COLOR_PINK:   return "PINK";
             default:           return "NONE";
         }
     }
@@ -185,6 +224,10 @@ public final class LanRoomManager {
             case COLOR_GREEN:  return 0xFF34C759;
             case COLOR_CYAN:   return 0xFF00E5FF;
             case COLOR_YELLOW: return 0xFFFFCC00;
+            case COLOR_BLUE:   return 0xFF2979FF;
+            case COLOR_PURPLE: return 0xFFAA00FF;
+            case COLOR_ORANGE: return 0xFFFF9100;
+            case COLOR_PINK:   return 0xFFFF4081;
             default:           return 0xFFFFFFFF;
         }
     }
@@ -194,6 +237,20 @@ public final class LanRoomManager {
     public String getRoomCode() { return roomCode; }
     public int getLocalPlayerId() { return localPlayerId; }
     public int getLocalColorId() { return localColorId; }
+    public void setPreferredColorId(int colorId) {
+        if (colorId >= COLOR_RED && colorId <= COLOR_PINK && colorId != preferredColorId) {
+            preferredColorId = colorId;
+            requestProfile(colorId, localTeamId);
+        }
+    }
+    public void setPreferredTeamId(int teamId) {
+        if (teamId == TEAM_A || teamId == TEAM_B) {
+            preferredTeamId = teamId;
+            requestProfile(localColorId, teamId);
+        }
+    }
+    public int getLocalTeamId() { return localTeamId; }
+    public static String teamName(int teamId) { return teamId == TEAM_B ? "TEAM B" : "TEAM A"; }
     public String getLocalIp() { return localIp; }
     public int getShotDamage() { return shotDamage; }
     public void setShotDamage(int dmg) { shotDamage = Math.max(5, Math.min(100, dmg)); }
@@ -202,12 +259,10 @@ public final class LanRoomManager {
 
     /** Bitmask of living enemy colors (bit 1<<colorId). */
     public int getEnemyColorMask() {
-        final int me = localPlayerId;
-        if (me < 0) return 0; // we do not know who we are yet -> never count our own color as an enemy
         int mask = 0;
         synchronized (cachedPlayers) {
             for (PlayerInfo p : cachedPlayers) {
-                if (p.id != me && p.hp > 0 && p.colorId > 0) {
+                if (p.id != localPlayerId && p.teamId != localTeamId && p.hp > 0 && p.colorId > 0) {
                     mask |= (1 << p.colorId);
                 }
             }
@@ -215,10 +270,26 @@ public final class LanRoomManager {
         return mask;
     }
 
-    public int getPlayerCount() {
-        synchronized (cachedPlayers) {
-            return cachedPlayers.size();
-        }
+    /** bestOf 0 = single elimination round; seconds 0 = no time limit. Call before starting. */
+    public void setMatchRules(int seconds, int bestOf) {
+        ruleSeconds = Math.max(0, seconds);
+        ruleBestOf = Math.max(0, bestOf);
+    }
+    public int getBestOf() { return ruleBestOf; }
+    public int getWins(int teamId) { return teamId == TEAM_B ? winsB : winsA; }
+    /** Points scored by players who have since left, so team totals do not drop. */
+    public int getDepartedScore(int teamId) { return teamId == TEAM_B ? leftB : leftA; }
+    /** Whole seconds left in a timed round, or -1 if there is no time limit. */
+    public int getSecondsLeft() {
+        if (ruleSeconds <= 0 || endsAt <= 0L) return -1;
+        long ms = Math.min(endsAt - now(), ruleSeconds * 1000L);
+        return (int) Math.max(0L, (ms + 999L) / 1000L);
+    }
+
+    private static long now() { return System.nanoTime() / 1_000_000L; }
+
+    public synchronized int getPlayerCount() {
+        return cachedPlayers.size();
     }
 
     // =====================================================================================
@@ -230,14 +301,17 @@ public final class LanRoomManager {
         isHost = true;
         roomCode = generateCode();
         localPlayerId = 1;
-        localColorId = COLOR_CYCLE[0];
+        localColorId = preferredColorId;
+        localTeamId = preferredTeamId;
         localScore = 0;
         localIp = findLocalIpv4();
+        ruleSeconds = 0;
+        ruleBestOf = 0;
 
         String name = sanitize(rawName, "HOST");
         synchronized (hostPlayers) {
             hostPlayers.clear();
-            hostPlayers.add(new PlayerInfo(1, name, localColorId, MAX_HP, 0));
+            hostPlayers.add(new PlayerInfo(1, name, localColorId, localTeamId, MAX_HP, 0));
         }
         nextId = 2;
         syncCachedFromHost();
@@ -245,7 +319,8 @@ public final class LanRoomManager {
         postStatus("Room " + roomCode + " ready. Share code or IP: " + (localIp.isEmpty() ? "N/A" : localIp));
         postLobby();
 
-        acceptThread = new Thread(this::runHostAccept, "LanHostAccept");
+        final int gen = generation;
+        acceptThread = new Thread(() -> runHostAccept(gen), "LanHostAccept");
         acceptThread.start();
         beaconThread = new Thread(this::runHostBeacon, "LanHostBeacon");
         beaconThread.start();
@@ -253,59 +328,182 @@ public final class LanRoomManager {
 
     public void startMatchAsHost() {
         if (!active || !isHost) return;
-        matchRunning = true;
-        resetHostMatchState();
-        broadcastToAll("START");
-        broadcastRoster();
-        main.post(listener::onMatchStarted);
-    }
-
-    public void resetMatch() {
-        if (!active) return;
-        if (isHost) {
-            resetHostMatchState();
-            broadcastToAll("RESET");
-            broadcastRoster();
-            main.post(listener::onMatchReset);
-        } else {
-            sendClientLine("RESET");
-        }
-    }
-
-    private void resetHostMatchState() {
         synchronized (hostPlayers) {
-            for (PlayerInfo p : hostPlayers) {
-                p.hp = MAX_HP;
-                p.score = 0;
+            int a = count(TEAM_A, false), b = count(TEAM_B, false);
+            // A lone host may start a practice run; 2+ players need both teams.
+            if (hostPlayers.size() > 1 && (a == 0 || b == 0)) {
+                postStatus("Both teams need at least one player.");
+                return;
             }
+            teamMatch = a > 0 && b > 0;
+            matchRunning = true;
+            winsA = winsB = leftA = leftB = 0;
+            for (PlayerInfo p : hostPlayers) {
+                p.score = 0;
+                p.hits = 0;
+            }
+            localScore = 0;
+            startRound();
         }
-        localScore = 0;
-        syncCachedFromHost();
     }
 
-    private void runHostAccept() {
+    /** Host only: restarts the whole match for everyone. */
+    public void resetMatch() {
+        if (active && isHost) startMatchAsHost();
+    }
+
+    private void startRound() {
+        synchronized (hostPlayers) {
+            for (PlayerInfo p : hostPlayers) p.hp = MAX_HP;
+            matchFinished = false;
+            roundActive = true;
+            liveAt = now() + COUNTDOWN_MS;
+            endsAt = ruleSeconds > 0 ? liveAt + ruleSeconds * 1000L : 0L;
+            broadcastRules();
+            broadcastRoster();
+            broadcastToAll("START");
+            postIfCurrent(listener::onMatchStarted);
+        }
+    }
+
+    private void broadcastRules() {
+        broadcastToAll("RULES|" + ruleSeconds + "|" + ruleBestOf + "|" + winsA + "|" + winsB
+                + "|" + leftA + "|" + leftB + "|" + (requireColorMatch ? 1 : 0));
+    }
+
+    private int count(int teamId, boolean aliveOnly) {
+        int n = 0;
+        for (PlayerInfo p : hostPlayers) {
+            if (p.teamId == teamId && (!aliveOnly || p.hp > 0)) n++;
+        }
+        return n;
+    }
+
+    /** Caller holds hostPlayers. */
+    private void checkRoundOver() {
+        if (!matchRunning || !teamMatch) return;
+        int a = count(TEAM_A, false), b = count(TEAM_B, false);
+        if (a == 0 || b == 0) {                 // a whole team left the room
+            endMatch(a > 0 ? TEAM_A : b > 0 ? TEAM_B : 0);
+            return;
+        }
+        if (!roundActive) return;
+        boolean aliveA = count(TEAM_A, true) > 0, aliveB = count(TEAM_B, true) > 0;
+        if (!aliveA || !aliveB) finishRound(aliveA ? TEAM_A : aliveB ? TEAM_B : 0);
+    }
+
+    /** Time limit: more survivors wins, then more total HP, otherwise a draw. */
+    private int timeUpWinner() {
+        int diff = count(TEAM_A, true) - count(TEAM_B, true);
+        if (diff == 0) {
+            for (PlayerInfo p : hostPlayers) diff += p.teamId == TEAM_A ? p.hp : -p.hp;
+        }
+        return diff > 0 ? TEAM_A : diff < 0 ? TEAM_B : 0;
+    }
+
+    private void finishRound(int winner) {
+        roundActive = false;
+        endsAt = 0L;
+        if (winner == TEAM_A) winsA++;
+        else if (winner == TEAM_B) winsB++;
+        int needed = ruleBestOf / 2 + 1;
+        if (ruleBestOf <= 1 || winsA >= needed || winsB >= needed) {
+            endMatch(winner);
+            return;
+        }
+        broadcastRules();
+        broadcastToAll("ROUNDEND|" + winner + "|" + winsA + "|" + winsB);
+        final int a = winsA, b = winsB, gen = generation;
+        final long roundStamp = liveAt;
+        postIfCurrent(() -> listener.onRoundEnded(winner, a, b));
+        ticker.schedule(() -> {
+            synchronized (hostPlayers) {
+                // Skip if the room closed or the host restarted in the meantime.
+                if (gen == generation && matchRunning && !roundActive && liveAt == roundStamp) startRound();
+            }
+        }, INTERMISSION_MS, TimeUnit.MILLISECONDS);
+    }
+
+    private void endMatch(int winner) {
+        matchRunning = false;
+        roundActive = false;
+        matchFinished = true;
+        endsAt = 0L;
+        broadcastRules();
+        broadcastToAll("END|" + winner);
+        postIfCurrent(() -> listener.onMatchEnded(winner));
+    }
+
+    private void tick() {
         try {
-            ServerSocket ss = new ServerSocket();
-            ss.setReuseAddress(true);
-            ss.bind(new InetSocketAddress(TCP_PORT));
-            serverSocket = ss;
-            while (active && isHost) {
-                Socket sock = ss.accept();
+            if (!active) return;
+            if (++pingTick % 10 == 0) {
+                if (isHost) broadcastToAll("PING");
+                else sendClientLine("PING");
+            }
+            if (!isHost) return;
+            synchronized (hostPlayers) {
+                if (roundActive && endsAt > 0L && now() >= endsAt) {
+                    finishRound(timeUpWinner());
+                    broadcastRoster();
+                }
+            }
+        } catch (RuntimeException ignored) {}
+    }
+
+    private void requestProfile(int colorId, int teamId) {
+        if (!active || localPlayerId < 0) return;
+        if (!isHost) sendClientLine("PROFILE|" + colorId + "|" + teamId);
+        else ioPool.execute(() -> applyProfile(localPlayerId, colorId, teamId));
+    }
+
+    /** Lobby-only team/color change; colors stay unique across the room. */
+    private void applyProfile(int playerId, int colorId, int teamId) {
+        synchronized (hostPlayers) {
+            if (matchRunning || (teamId != TEAM_A && teamId != TEAM_B)
+                    || colorId < COLOR_RED || colorId > COLOR_PINK) return;
+            int index = -1;
+            for (int i = 0; i < hostPlayers.size(); i++) {
+                PlayerInfo p = hostPlayers.get(i);
+                if (p.id == playerId) index = i;
+                else if (p.colorId == colorId) return;
+            }
+            if (index < 0) return;
+            PlayerInfo old = hostPlayers.get(index);
+            hostPlayers.set(index, new PlayerInfo(old.id, old.name, colorId, teamId,
+                    old.hp, old.score, old.hits));
+            if (playerId == localPlayerId) {
+                localColorId = colorId;
+                localTeamId = teamId;
+            }
+            broadcastRoster();
+        }
+    }
+
+    private void runHostAccept(int gen) {
+        try (ServerSocket server = new ServerSocket()) {
+            server.setReuseAddress(true);       // must be set before bind
+            server.bind(new InetSocketAddress(TCP_PORT));
+            if (gen != generation) return;
+            serverSocket = server;
+            while (gen == generation) {
+                Socket sock = server.accept();
                 if (!active) {
                     sock.close();
                     break;
                 }
                 sock.setTcpNoDelay(true);
-                ioPool.execute(() -> handleHostClient(sock));
+                ioPool.execute(() -> handleHostClient(sock, gen));
             }
         } catch (IOException e) {
-            if (active) postDisconnected("Host socket closed");
+            if (gen == generation) postDisconnected("Host socket closed");
         }
     }
 
-    private void handleHostClient(Socket sock) {
+    private void handleHostClient(Socket sock, int gen) {
         ClientSession session = null;
         try {
+            sock.setSoTimeout(TIMEOUT_MS);
             BufferedReader in = new BufferedReader(
                     new InputStreamReader(sock.getInputStream(), StandardCharsets.UTF_8));
             BufferedWriter out = new BufferedWriter(
@@ -318,33 +516,63 @@ public final class LanRoomManager {
             }
             int pid;
             int colorId;
-            String pname = sanitize(joinLine.substring(5), "PLAYER");
+            int teamId;
+            String[] joinParts = joinLine.split("\\|", 4);
+            String pname = sanitize(joinParts.length > 1 ? joinParts[1] : "PLAYER", "PLAYER");
+            int requestedColor = joinParts.length > 2
+                    ? parseIntSafe(joinParts[2], COLOR_NONE) : COLOR_NONE;
+            int requestedTeam = joinParts.length > 3
+                    ? parseIntSafe(joinParts[3], TEAM_A) : TEAM_A;
+            if (requestedTeam != TEAM_A && requestedTeam != TEAM_B) requestedTeam = TEAM_A;
             synchronized (hostPlayers) {
+                if (gen != generation) {
+                    sock.close();
+                    return;
+                }
+                if (matchRunning) {
+                    out.write("IN_MATCH\n");
+                    out.flush();
+                    sock.close();
+                    return;
+                }
                 if (hostPlayers.size() >= MAX_PLAYERS) {
-                    out.write("FULL\n");
+                    out.write("FULL\\n");
+                    out.flush();
+                    sock.close();
+                    return;
+                }
+                colorId = pickNextColor(requestedColor);
+                if (colorId == COLOR_NONE) {
+                    out.write("COLORS_FULL\\n");
                     out.flush();
                     sock.close();
                     return;
                 }
                 pid = nextId++;
-                colorId = pickNextColor();
-                hostPlayers.add(new PlayerInfo(pid, pname, colorId, MAX_HP, 0));
+                for (PlayerInfo p : hostPlayers) {
+                    if (p.name.equalsIgnoreCase(pname)) {     // keep names distinguishable
+                        pname = pname.substring(0, Math.min(10, pname.length())) + " " + pid;
+                        break;
+                    }
+                }
+                teamId = requestedTeam;
+                hostPlayers.add(new PlayerInfo(pid, pname, colorId, teamId, MAX_HP, 0));
             }
             session = new ClientSession(pid, sock, out);
             sessions.add(session);
-            session.send("WELCOME|" + pid + "|" + roomCode + "|" + colorId);
+            session.send("WELCOME|" + pid + "|" + roomCode + "|" + colorId + "|" + teamId);
             broadcastRoster();
 
             String line;
             while (active && session.alive && (line = in.readLine()) != null) {
                 if (line.startsWith("SHOT|")) {
                     int targetColor = parseIntSafe(line.substring(5), COLOR_NONE);
-                    processShotOnHost(pid, targetColor);
-                } else if (line.startsWith("COLOR|")) {
-                    if (matchRunning) session.send("MSG|Color is locked during a match.");
-                    else changeColorOnHost(pid, parseIntSafe(line.substring(6), COLOR_NONE));
-                } else if (line.equals("RESET")) {
-                    resetMatch();
+                    if (gen == generation) processShotOnHost(pid, targetColor);
+                } else if (line.startsWith("PROFILE|")) {
+                    String[] p = line.split("\\|");
+                    if (p.length >= 3 && gen == generation) {
+                        applyProfile(pid, parseIntSafe(p[1], 0), parseIntSafe(p[2], 0));
+                    }
                 }
             }
         } catch (IOException ignored) {
@@ -353,12 +581,18 @@ public final class LanRoomManager {
                 sessions.remove(session);
                 session.close();
                 synchronized (hostPlayers) {
-                    for (int i = hostPlayers.size() - 1; i >= 0; i--) {
-                        if (hostPlayers.get(i).id == session.id) hostPlayers.remove(i);
+                    for (int i = hostPlayers.size() - 1; gen == generation && i >= 0; i--) {
+                        PlayerInfo p = hostPlayers.get(i);
+                        if (p.id != session.id) continue;
+                        if (p.teamId == TEAM_B) leftB += p.score;
+                        else leftA += p.score;
+                        hostPlayers.remove(i);
+                        broadcastToAll("LEFT|" + session.id);
+                        broadcastRules();
+                        broadcastRoster();
+                        checkRoundOver();
                     }
                 }
-                broadcastToAll("LEFT|" + session.id);
-                broadcastRoster();
             } else {
                 try { sock.close(); } catch (IOException ignored) {}
             }
@@ -396,38 +630,53 @@ public final class LanRoomManager {
         }
     }
 
-    private int pickNextColor() {
-        // Prefer an unused color from COLOR_CYCLE
-        for (int c : COLOR_CYCLE) {
+    private int pickNextColor(int requestedColor) {
+        for (PlayerInfo p : hostPlayers) {
+            if (p.colorId == requestedColor) {
+                requestedColor = COLOR_NONE;
+                break;
+            }
+        }
+        if (requestedColor >= COLOR_RED && requestedColor <= COLOR_PINK) return requestedColor;
+        for (int color : COLOR_CYCLE) {
             boolean used = false;
             for (PlayerInfo p : hostPlayers) {
-                if (p.colorId == c) { used = true; break; }
+                if (p.colorId == color) { used = true; break; }
             }
-            if (!used) return c;
+            if (!used) return color;
         }
-        return COLOR_CYCLE[(nextId - 1) % COLOR_CYCLE.length];
+        return COLOR_NONE;
     }
 
     private void processShotOnHost(int shooterId, int targetColorId) {
         boolean needColor = requireColorMatch;
-        if (needColor && targetColorId == COLOR_NONE) return;
+        if (needColor && (targetColorId < COLOR_RED || targetColorId > COLOR_PINK)) return;
         int dmg = shotDamage;
         PlayerInfo shooter = null;
         PlayerInfo target = null;
         synchronized (hostPlayers) {
             for (PlayerInfo p : hostPlayers) {
-                if (p.id == shooterId) shooter = p;
-                if (p.id != shooterId && p.hp > 0 && target == null) {
+                if (p.id == shooterId) {
+                    shooter = p;
+                    break;
+                }
+            }
+            if (!roundActive || now() < liveAt || shooter == null || shooter.hp <= 0) return;
+            if (endsAt > 0L && now() >= endsAt) return;
+            for (PlayerInfo p : hostPlayers) {
+                if (p.id != shooterId && p.teamId != shooter.teamId && p.hp > 0) {
                     if (!needColor || p.colorId == targetColorId) {
                         target = p;
+                        break;
                     }
                 }
             }
-            if (shooter == null || target == null || shooter.hp <= 0) return;
+            if (target == null) return;
 
             target.hp = Math.max(0, target.hp - dmg);
             boolean killed = target.hp == 0;
             shooter.score += killed ? 100 : dmg;
+            shooter.hits += 1;
 
             int newHp = target.hp;
             int newScore = shooter.score;
@@ -441,13 +690,15 @@ public final class LanRoomManager {
             }
 
             if (targetId == localPlayerId) {
-                main.post(() -> listener.onDamageTaken(dmg, newHp));
+                postIfCurrent(() -> listener.onDamageTaken(dmg, newHp));
             }
             if (shooterId == localPlayerId) {
-                main.post(() -> listener.onShotResult(true, killed, newScore));
+                postIfCurrent(() -> listener.onShotResult(true, killed, newScore));
             }
+
+            broadcastRoster();
+            checkRoundOver();
         }
-        broadcastRoster();
     }
 
     private void broadcastRoster() {
@@ -459,8 +710,10 @@ public final class LanRoomManager {
                 sb.append(p.id).append(',')
                   .append(p.name).append(',')
                   .append(p.colorId).append(',')
+                  .append(p.teamId).append(',')
                   .append(p.hp).append(',')
-                  .append(p.score);
+                  .append(p.score).append(',')
+                  .append(p.hits);
             }
         }
         broadcastToAll(sb.toString());
@@ -477,7 +730,7 @@ public final class LanRoomManager {
             cachedPlayers.clear();
             synchronized (hostPlayers) {
                 for (PlayerInfo p : hostPlayers) {
-                    cachedPlayers.add(new PlayerInfo(p.id, p.name, p.colorId, p.hp, p.score));
+                    cachedPlayers.add(new PlayerInfo(p.id, p.name, p.colorId, p.teamId, p.hp, p.score, p.hits));
                 }
             }
         }
@@ -487,6 +740,16 @@ public final class LanRoomManager {
     //  CLIENT / JOIN
     // =====================================================================================
     public void joinRoom(String rawCode, String rawName, String optionalHostIp) {
+        joinRoom(rawCode, rawName, optionalHostIp, preferredColorId);
+    }
+
+    public void joinRoom(String rawCode, String rawName, String optionalHostIp, int requestedColorId) {
+        joinRoom(rawCode, rawName, optionalHostIp, requestedColorId, preferredTeamId);
+    }
+
+    public void joinRoom(String rawCode, String rawName, String optionalHostIp, int requestedColorId, int requestedTeamId) {
+        setPreferredColorId(requestedColorId);
+        setPreferredTeamId(requestedTeamId);
         close();
         String code = rawCode == null ? "" : rawCode.trim().toUpperCase();
         if (code.length() != 4) {
@@ -502,15 +765,17 @@ public final class LanRoomManager {
 
         if (!manualIp.isEmpty()) {
             postStatus("Connecting to " + manualIp + "...");
-            ioPool.execute(() -> connectClient(manualIp, TCP_PORT, name));
+            final int gen = generation;
+            ioPool.execute(() -> connectClient(manualIp, TCP_PORT, name, preferredColorId, preferredTeamId, gen));
         } else {
             postStatus("Searching Wi-Fi for room " + code + "...");
-            discoverThread = new Thread(() -> discoverAndConnect(code, name), "LanDiscover");
+            final int gen = generation;
+            discoverThread = new Thread(() -> discoverAndConnect(code, name, preferredColorId, preferredTeamId, gen), "LanDiscover");
             discoverThread.start();
         }
     }
 
-    private void discoverAndConnect(String code, String name) {
+    private void discoverAndConnect(String code, String name, int requestedColorId, int requestedTeamId, int gen) {
         DatagramSocket ds = null;
         try {
             ds = new DatagramSocket(null);
@@ -528,68 +793,100 @@ public final class LanRoomManager {
                     if (parts.length >= 3 && code.equals(parts[1])) {
                         String hostIp = pkt.getAddress().getHostAddress();
                         int port = parseIntSafe(parts[2], TCP_PORT);
-                        connectClient(hostIp, port, name);
+                        connectClient(hostIp, port, name, requestedColorId, requestedTeamId, gen);
                         return;
                     }
                 }
             }
-            if (active) {
+            if (gen == generation) {
                 postDisconnected("Room " + code + " not found. Try entering Host IP.");
             }
         } catch (SocketTimeoutException e) {
-            if (active) postDisconnected("Room " + code + " not found. Try entering Host IP.");
+            if (gen == generation) postDisconnected("Room " + code + " not found. Try entering Host IP.");
         } catch (IOException e) {
-            if (active) postDisconnected("Discovery error. Try entering Host IP.");
+            if (gen == generation) postDisconnected("Discovery error. Try entering Host IP.");
         } finally {
             if (ds != null) ds.close();
         }
     }
 
-    private void connectClient(String hostIp, int port, String name) {
-        try {
-            Socket sock = new Socket();
+    private void connectClient(String hostIp, int port, String name, int requestedColorId,
+                               int requestedTeamId, int gen) {
+        try (Socket sock = new Socket()) {
             sock.connect(new InetSocketAddress(hostIp, port), 4000);
+            if (gen != generation) return;
             sock.setTcpNoDelay(true);
+            sock.setSoTimeout(TIMEOUT_MS);
             clientSocket = sock;
+            clientSender = Executors.newSingleThreadExecutor();
             clientOut = new BufferedWriter(
                     new OutputStreamWriter(sock.getOutputStream(), StandardCharsets.UTF_8));
             BufferedReader in = new BufferedReader(
                     new InputStreamReader(sock.getInputStream(), StandardCharsets.UTF_8));
 
-            clientSendExec = Executors.newSingleThreadExecutor();
-            sendClientLine("JOIN|" + name);
+            sendClientLine("JOIN|" + name + "|" + requestedColorId + "|" + requestedTeamId);
             clientReadThread = Thread.currentThread();
 
             String line;
-            while (active && (line = in.readLine()) != null) {
+            while (gen == generation && (line = in.readLine()) != null) {
                 handleClientLine(line);
             }
-            if (active) postDisconnected("Disconnected from host");
+            if (gen == generation) postDisconnected("Disconnected from host");
         } catch (IOException e) {
-            if (active) postDisconnected("Could not connect to " + hostIp);
+            if (gen == generation) {
+                postDisconnected(localPlayerId < 0 ? "Could not connect to " + hostIp : "Connection to host lost");
+            }
         }
     }
 
     private void handleClientLine(String line) {
         if (line.equals("FULL")) {
             postDisconnected("Room is full (max " + MAX_PLAYERS + " players).");
+        } else if (line.equals("IN_MATCH")) {
+            postDisconnected("A match is in progress. Join after it ends.");
+        } else if (line.startsWith("RULES|")) {
+            String[] p = line.split("\\|");
+            if (p.length >= 8) {
+                ruleSeconds = parseIntSafe(p[1], 0);
+                ruleBestOf = parseIntSafe(p[2], 0);
+                winsA = parseIntSafe(p[3], 0);
+                winsB = parseIntSafe(p[4], 0);
+                leftA = parseIntSafe(p[5], 0);
+                leftB = parseIntSafe(p[6], 0);
+                requireColorMatch = !"0".equals(p[7]);
+            }
+        } else if (line.startsWith("ROUNDEND|")) {
+            String[] p = line.split("\\|");
+            if (p.length >= 4) {
+                endsAt = 0L;
+                int w = parseIntSafe(p[1], 0), a = parseIntSafe(p[2], 0), b = parseIntSafe(p[3], 0);
+                postIfCurrent(() -> listener.onRoundEnded(w, a, b));
+            }
+        } else if (line.equals("COLORS_FULL")) {
+            postDisconnected("All team colors are already taken. Try another room.");
         } else if (line.startsWith("WELCOME|")) {
             String[] p = line.split("\\|");
             if (p.length >= 4) {
                 localPlayerId = parseIntSafe(p[1], -1);
                 roomCode = p[2];
                 localColorId = parseIntSafe(p[3], COLOR_RED);
+                localTeamId = p.length >= 5 ? parseIntSafe(p[4], TEAM_A) : TEAM_A;
                 localScore = 0;
-                postStatus("Joined " + roomCode + "! Wear/show " + colorName(localColorId) + ".");
+                postStatus("Joined " + roomCode + " as " + teamName(localTeamId) + ". Wear/show " + colorName(localColorId) + ".");
             }
         } else if (line.startsWith("ROSTER|")) {
             parseRoster(line.substring(7));
             postLobby();
         } else if (line.equals("START")) {
-            matchRunning = true;
-            main.post(listener::onMatchStarted);
-        } else if (line.startsWith("MSG|")) {
-            postStatus(line.substring(4));
+            matchFinished = false;
+            endsAt = ruleSeconds > 0 ? now() + COUNTDOWN_MS + ruleSeconds * 1000L : 0L;
+            postIfCurrent(listener::onMatchStarted);
+        } else if (line.startsWith("END|")) {
+            String[] p = line.split("\\|");
+            int winner = p.length >= 2 ? parseIntSafe(p[1], TEAM_A) : TEAM_A;
+            matchFinished = true;
+            endsAt = 0L;
+            postIfCurrent(() -> listener.onMatchEnded(winner));
         } else if (line.startsWith("DMG|")) {
             String[] p = line.split("\\|");
             if (p.length >= 5) {
@@ -597,7 +894,7 @@ public final class LanRoomManager {
                 int amount = parseIntSafe(p[2], SHOT_DAMAGE);
                 int newHp = parseIntSafe(p[4], MAX_HP);
                 if (targetId == localPlayerId) {
-                    main.post(() -> listener.onDamageTaken(amount, newHp));
+                    postIfCurrent(() -> listener.onDamageTaken(amount, newHp));
                 }
             }
         } else if (line.startsWith("HITOK|")) {
@@ -608,12 +905,13 @@ public final class LanRoomManager {
                 int newScore = parseIntSafe(p[3], localScore);
                 if (shooterId == localPlayerId) {
                     localScore = newScore;
-                    main.post(() -> listener.onShotResult(true, killed, newScore));
+                    postIfCurrent(() -> listener.onShotResult(true, killed, newScore));
                 }
             }
         } else if (line.equals("RESET")) {
             localScore = 0;
-            main.post(listener::onMatchReset);
+            matchFinished = false;
+            postIfCurrent(listener::onMatchReset);
         }
     }
 
@@ -624,17 +922,21 @@ public final class LanRoomManager {
             String[] entries = payload.split(";");
             for (String e : entries) {
                 String[] f = e.split(",");
-                if (f.length >= 5) {
-                    int rid = parseIntSafe(f[0], -1);
-                    int rcolor = parseIntSafe(f[2], COLOR_NONE);
-                    if (rid == localPlayerId && rcolor > 0) localColorId = rcolor;
+                if (f.length >= 6) {
                     cachedPlayers.add(new PlayerInfo(
-                            rid,
+                            parseIntSafe(f[0], -1),
                             f[1],
-                            rcolor,
-                            parseIntSafe(f[3], MAX_HP),
-                            parseIntSafe(f[4], 0)
+                            parseIntSafe(f[2], COLOR_NONE),
+                            parseIntSafe(f[3], TEAM_A),
+                            parseIntSafe(f[4], MAX_HP),
+                            parseIntSafe(f[5], 0),
+                            f.length >= 7 ? parseIntSafe(f[6], 0) : 0
                     ));
+                    PlayerInfo me = cachedPlayers.get(cachedPlayers.size() - 1);
+                    if (me.id == localPlayerId) {
+                        localTeamId = me.teamId;
+                        localColorId = me.colorId;
+                    }
                 }
             }
         }
@@ -642,73 +944,20 @@ public final class LanRoomManager {
 
     private void sendClientLine(String line) {
         BufferedWriter out = clientOut;
-        ExecutorService ex = clientSendExec;
-        if (out == null || ex == null) return;
+        ExecutorService sender = clientSender;
+        if (out == null || sender == null) return;
+        final int gen = generation;
         try {
-            ex.execute(() -> {
+            sender.execute(() -> {
                 try {
-                    synchronized (out) {
-                        out.write(line);
-                        out.write('\n');
-                        out.flush();
-                    }
+                    out.write(line);
+                    out.write('\n');
+                    out.flush();
                 } catch (IOException e) {
-                    if (active) postDisconnected("Connection lost");
+                    if (gen == generation) postDisconnected("Connection lost");
                 }
             });
-        } catch (RuntimeException ignored) {
-            // connection already closed
-        }
-    }
-
-    // =====================================================================================
-    //  Team color selection (lobby only, one unique color per player)
-    // =====================================================================================
-    public void requestColor(int colorId) {
-        if (!active || colorId < COLOR_RED || colorId > COLOR_YELLOW) return;
-        if (matchRunning) {
-            postStatus("Color is locked during a match.");
-            return;
-        }
-        if (isHost) {
-            ioPool.execute(() -> changeColorOnHost(localPlayerId, colorId));
-        } else {
-            sendClientLine("COLOR|" + colorId);
-        }
-    }
-
-    private void changeColorOnHost(int playerId, int colorId) {
-        if (colorId < COLOR_RED || colorId > COLOR_YELLOW) return;
-        boolean taken = false;
-        boolean changed = false;
-        synchronized (hostPlayers) {
-            for (PlayerInfo p : hostPlayers) {
-                if (p.id != playerId && p.colorId == colorId) { taken = true; break; }
-            }
-            if (!taken) {
-                for (PlayerInfo p : hostPlayers) {
-                    if (p.id == playerId && p.colorId != colorId) {
-                        p.colorId = colorId;
-                        changed = true;
-                    }
-                }
-            }
-        }
-        if (taken) {
-            String msg = colorName(colorId) + " is already taken.";
-            if (playerId == localPlayerId) {
-                postStatus(msg);
-            } else {
-                for (ClientSession cs : sessions) {
-                    if (cs.id == playerId) cs.send("MSG|" + msg);
-                }
-            }
-            return;
-        }
-        if (changed) {
-            if (playerId == localPlayerId) localColorId = colorId;
-            broadcastRoster();
-        }
+        } catch (RejectedExecutionException ignored) {}
     }
 
     // =====================================================================================
@@ -716,8 +965,7 @@ public final class LanRoomManager {
     // =====================================================================================
     public void sendShot(int detectedColorId) {
         if (!active) return;
-        // The HOST decides whether a badge color is required (host's HIT mode), so clients always
-        // send their shot and let the host accept or ignore it.
+        if (requireColorMatch && (detectedColorId < COLOR_RED || detectedColorId > COLOR_PINK)) return;
         if (isHost) {
             ioPool.execute(() -> processShotOnHost(localPlayerId, detectedColorId));
         } else {
@@ -729,11 +977,19 @@ public final class LanRoomManager {
     //  Cleanup & helpers
     // =====================================================================================
     public void close() {
+        synchronized (hostPlayers) {
+            generation++;
+            matchRunning = roundActive = false;
+            winsA = winsB = leftA = leftB = 0;
+            endsAt = 0L;
+        }
+        if (clientSender != null) { clientSender.shutdown(); clientSender = null; }
         active = false;
         isHost = false;
         roomCode = "";
         localPlayerId = -1;
         localColorId = COLOR_NONE;
+        matchFinished = false;
 
         for (ClientSession s : sessions) s.close();
         sessions.clear();
@@ -750,10 +1006,6 @@ public final class LanRoomManager {
             clientSocket = null;
         }
         clientOut = null;
-        ExecutorService cex = clientSendExec;
-        clientSendExec = null;
-        if (cex != null) cex.shutdownNow();
-        matchRunning = false;
         if (acceptThread != null) { acceptThread.interrupt(); acceptThread = null; }
         if (beaconThread != null) { beaconThread.interrupt(); beaconThread = null; }
         if (discoverThread != null) { discoverThread.interrupt(); discoverThread = null; }
@@ -766,6 +1018,13 @@ public final class LanRoomManager {
     public void release() {
         close();
         ioPool.shutdownNow();
+        ticker.shutdownNow();
+    }
+
+    /** Drops events that belong to a room which has since been closed. */
+    private void postIfCurrent(Runnable r) {
+        final int gen = generation;
+        main.post(() -> { if (gen == generation) r.run(); });
     }
 
     private void postStatus(String msg) {
@@ -781,7 +1040,7 @@ public final class LanRoomManager {
         final String ip = localIp;
         final boolean h = isHost;
         final int lid = localPlayerId;
-        main.post(() -> listener.onLobbyUpdated(rc, ip, h, lid, snapshot));
+        postIfCurrent(() -> listener.onLobbyUpdated(rc, ip, h, lid, snapshot));
     }
 
     private void postDisconnected(String reason) {
@@ -808,9 +1067,21 @@ public final class LanRoomManager {
         try { return Integer.parseInt(s.trim()); } catch (Exception e) { return def; }
     }
 
+    /** Wi-Fi / hotspot interfaces first, so the mobile-data address is not advertised. */
+    private static List<NetworkInterface> lanInterfaces() throws java.net.SocketException {
+        List<NetworkInterface> all = Collections.list(NetworkInterface.getNetworkInterfaces());
+        all.sort((a, b) -> Boolean.compare(!isWifi(a), !isWifi(b)));
+        return all;
+    }
+
+    private static boolean isWifi(NetworkInterface n) {
+        String name = n.getName();
+        return name.startsWith("wlan") || name.startsWith("swlan") || name.startsWith("ap");
+    }
+
     private static String findLocalIpv4() {
         try {
-            for (NetworkInterface nif : Collections.list(NetworkInterface.getNetworkInterfaces())) {
+            for (NetworkInterface nif : lanInterfaces()) {
                 if (!nif.isUp() || nif.isLoopback()) continue;
                 for (InetAddress addr : Collections.list(nif.getInetAddresses())) {
                     if (addr instanceof Inet4Address && !addr.isLoopbackAddress()) {
@@ -824,7 +1095,7 @@ public final class LanRoomManager {
 
     private static InetAddress findSubnetBroadcast() {
         try {
-            for (NetworkInterface nif : Collections.list(NetworkInterface.getNetworkInterfaces())) {
+            for (NetworkInterface nif : lanInterfaces()) {
                 if (!nif.isUp() || nif.isLoopback()) continue;
                 for (java.net.InterfaceAddress ia : nif.getInterfaceAddresses()) {
                     if (ia.getAddress() instanceof Inet4Address && ia.getBroadcast() != null) {
